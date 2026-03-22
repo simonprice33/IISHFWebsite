@@ -33,6 +33,16 @@
             : inv.IISHFApproveDate.Value.ToString("dd.MM.yyyy");
 }
 
+<style>
+    /* Table only when viewport is wide enough that sidebar + table fit without scrolling */
+    .approvals-table-wrapper { display: none; }
+    .approvals-cards-wrapper  { display: block; }
+    @@media (min-width: 1600px) {
+        .approvals-table-wrapper { display: block; }
+        .approvals-cards-wrapper  { display: none; }
+    }
+</style>
+
 <div id="myInvitations" class="col-12 mb-3">
     <div class="tab-content" id="v-pills-tabContent">
         <div class="tab-pane rounded bg-white show active p-4 p-md-5" id="v-pills-team" role="tabpanel" aria-labelledby="v-pills-team-tab">
@@ -45,20 +55,20 @@
             }
             else
             {
-                <!-- Desktop table: xl and above (1200px+) -->
-                <div class="d-none d-xxl-block table-responsive">
-                    <table class="table table-bordered table-hover align-middle mb-0">
+                <!-- Desktop table: custom 1600px+ breakpoint (sidebar takes ~300px so xxl=1400 isn't enough) -->
+                <div class="approvals-table-wrapper">
+                    <table class="table table-bordered table-hover table-sm align-middle mb-0 small">
                         <thead class="table-light">
                             <tr>
-                                <th>Event Name</th>
-                                <th>Team Name</th>
-                                <th>Event Dates</th>
-                                <th>ITC Submission Date</th>
-                                <th>ITC Submitted By</th>
-                                <th>ITC NMA Approval Date</th>
-                                <th>ITC NMA Approver</th>
-                                <th>ITC IISHF Approval Date</th>
-                                <th>ITC IISHF Approver</th>
+                                <th>Event</th>
+                                <th>Team</th>
+                                <th>Dates</th>
+                                <th>Submitted</th>
+                                <th>Submitted By</th>
+                                <th>NMA Date</th>
+                                <th>NMA Approver</th>
+                                <th>IISHF Date</th>
+                                <th>IISHF Approver</th>
                                 <th></th>
                             </tr>
                         </thead>
@@ -91,8 +101,8 @@
                     </table>
                 </div>
 
-                <!-- Cards: below xxl (1400px) -->
-                <div class="d-xxl-none">
+                <!-- Cards: below custom 1600px breakpoint -->
+                <div class="approvals-cards-wrapper">
                     @foreach (var inv in approvals)
                     {
                         <div class="card mb-3 shadow-sm">
