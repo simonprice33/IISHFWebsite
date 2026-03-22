@@ -33,16 +33,6 @@
             : inv.IISHFApproveDate.Value.ToString("dd.MM.yyyy");
 }
 
-<style>
-    /* Table only when viewport is wide enough that sidebar + table fit without scrolling */
-    .approvals-table-wrapper { display: none; overflow-x: auto; }
-    .approvals-cards-wrapper  { display: block; }
-    @@media (min-width: 1600px) {
-        .approvals-table-wrapper { display: block; }
-        .approvals-cards-wrapper  { display: none; }
-    }
-</style>
-
 <div id="myInvitations" class="col-12 mb-3">
     <div class="tab-content" id="v-pills-tabContent">
         <div class="tab-pane rounded bg-white show active p-4 p-md-5" id="v-pills-team" role="tabpanel" aria-labelledby="v-pills-team-tab">
