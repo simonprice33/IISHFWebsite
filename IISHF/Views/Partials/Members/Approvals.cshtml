@@ -4,15 +4,33 @@
 @inject IMemberManager MemberManager
 
 @{
-    // Check if the user is logged in
     var isLoggedIn = User.Identity.IsAuthenticated;
     MemberIdentityUser user = null;
-
     if (isLoggedIn)
     {
-        // Retrieve user details
         user = await MemberManager.GetCurrentMemberAsync();
     }
+
+    var approvals = Model.OrderByDescending(x => x.ITCSubmittedDate).ToList();
+
+    // Pre-compute display strings once so they can be reused in both layouts
+    string FormatDate(DateTime? d) =>
+        d.HasValue && d.Value > DateTime.Parse("1/1/1753") ? d.Value.ToString("dd.MM.yyyy") : null;
+
+    string ItcSubmittedLabel(IISHF.Core.Models.ITCApproval inv) =>
+        FormatDate(inv.ITCSubmittedDate) ?? "Pending Submission";
+
+    string NmaApproveLabel(IISHF.Core.Models.ITCApproval inv)
+    {
+        if (inv.NMAApproveDate == null || inv.NMAApproveDate == DateTime.MinValue || inv.NMAApproveDate == DateTime.Parse("1/1/1753"))
+            return inv.ITCSubmittedDate != null ? "Pending NMA Approval" : string.Empty;
+        return inv.NMAApproveDate.Value.ToString("dd.MM.yyyy");
+    }
+
+    string IishfApproveLabel(IISHF.Core.Models.ITCApproval inv) =>
+        (inv.IISHFApproveDate == null || inv.IISHFApproveDate == DateTime.MinValue || inv.IISHFApproveDate == DateTime.Parse("1/1/1753"))
+            ? "Pending IISHF Approval"
+            : inv.IISHFApproveDate.Value.ToString("dd.MM.yyyy");
 }
 
 <div id="myInvitations" class="col-12 mb-3">
@@ -21,17 +39,13 @@
 
             <h2 class="mb-4 text-center">ITC's for Approval</h2>
 
-            @{
-                var approvals = Model.OrderByDescending(x => x.ITCSubmittedDate).ToList();
-            }
-
             @if (!approvals.Any())
             {
                 <p class="text-center text-muted">No ITCs pending approval.</p>
             }
             else
             {
-                /* ── DESKTOP TABLE (md and above) ─────────────────────────────── */
+                <!-- Desktop table: md and above -->
                 <div class="d-none d-md-block table-responsive">
                     <table class="table table-bordered table-hover align-middle mb-0">
                         <thead class="table-light">
@@ -49,48 +63,22 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var invitation in approvals)
+                            @foreach (var inv in approvals)
                             {
-                                @{
-                                    string itcSubmittedDate = "Pending Submission";
-                                    if (invitation.ITCSubmittedDate.HasValue
-                                        && invitation.ITCSubmittedDate.Value > DateTime.MinValue
-                                        && invitation.ITCSubmittedDate.Value > DateTime.Parse("1/1/1753"))
-                                    {
-                                        itcSubmittedDate = invitation.ITCSubmittedDate.Value.ToString("dd.MM.yyyy");
-                                    }
-
-                                    string nmaApproveDate = string.Empty;
-                                    if (invitation.ITCSubmittedDate != null && (invitation.NMAApproveDate == DateTime.MinValue || invitation.NMAApproveDate == DateTime.Parse("1/1/1753")))
-                                    {
-                                        nmaApproveDate = "Pending NMA Approval";
-                                    }
-                                    else if (invitation.NMAApproveDate.HasValue && invitation.NMAApproveDate.Value > DateTime.MinValue && invitation.NMAApproveDate.Value > DateTime.Parse("1/1/1753"))
-                                    {
-                                        nmaApproveDate = invitation.NMAApproveDate.Value.ToString("dd.MM.yyyy");
-                                    }
-
-                                    string iishfApproveDate = "Pending IISHF Approval";
-                                    if (invitation.IISHFApproveDate != DateTime.MinValue && invitation.IISHFApproveDate != DateTime.Parse("1/1/1753"))
-                                    {
-                                        iishfApproveDate = invitation.IISHFApproveDate.Value.ToString("dd.MM.yyyy");
-                                    }
-                                }
                                 <tr>
-                                    <td>@invitation.EventName</td>
-                                    <td>@invitation.TeamName</td>
-                                    <td class="text-nowrap">@invitation.EventStartDate.ToString("dd.MM.yyyy") – @invitation.EventEndDate.ToString("dd.MM.yyyy")</td>
-                                    <td class="text-nowrap">@itcSubmittedDate</td>
-                                    <td>@invitation.ITCSubmittedBy</td>
-                                    <td class="text-nowrap">@nmaApproveDate</td>
-                                    <td>@invitation.NMAApprover</td>
-                                    <td class="text-nowrap">@iishfApproveDate</td>
-                                    <td>@invitation.IISHFApprover</td>
+                                    <td>@inv.EventName</td>
+                                    <td>@inv.TeamName</td>
+                                    <td class="text-nowrap">@inv.EventStartDate.ToString("dd.MM.yyyy") – @inv.EventEndDate.ToString("dd.MM.yyyy")</td>
+                                    <td class="text-nowrap">@ItcSubmittedLabel(inv)</td>
+                                    <td>@inv.ITCSubmittedBy</td>
+                                    <td class="text-nowrap">@NmaApproveLabel(inv)</td>
+                                    <td>@inv.NMAApprover</td>
+                                    <td class="text-nowrap">@IishfApproveLabel(inv)</td>
+                                    <td>@inv.IISHFApprover</td>
                                     <td class="text-nowrap">
-                                        @if (invitation.CanApprove)
+                                        @if (inv.CanApprove)
                                         {
-                                            var link = $"/itc?team={invitation.EventTeamId}&approver={user.Key}";
-                                            <a href="@link" class="btn btn-custom-save btn-sm">Review</a>
+                                            <a href="/itc?team=@inv.EventTeamId&approver=@user.Key" class="btn btn-custom-save btn-sm">Review</a>
                                         }
                                         else
                                         {
@@ -103,68 +91,42 @@
                     </table>
                 </div>
 
-                /* ── MOBILE CARDS (below md) ──────────────────────────────────── */
+                <!-- Mobile cards: below md -->
                 <div class="d-md-none">
-                    @foreach (var invitation in approvals)
+                    @foreach (var inv in approvals)
                     {
-                        @{
-                            string itcSubmittedDateCard = "Pending Submission";
-                            if (invitation.ITCSubmittedDate.HasValue
-                                && invitation.ITCSubmittedDate.Value > DateTime.MinValue
-                                && invitation.ITCSubmittedDate.Value > DateTime.Parse("1/1/1753"))
-                            {
-                                itcSubmittedDateCard = invitation.ITCSubmittedDate.Value.ToString("dd.MM.yyyy");
-                            }
-
-                            string nmaApproveDateCard = string.Empty;
-                            if (invitation.ITCSubmittedDate != null && (invitation.NMAApproveDate == DateTime.MinValue || invitation.NMAApproveDate == DateTime.Parse("1/1/1753")))
-                            {
-                                nmaApproveDateCard = "Pending NMA Approval";
-                            }
-                            else if (invitation.NMAApproveDate.HasValue && invitation.NMAApproveDate.Value > DateTime.MinValue && invitation.NMAApproveDate.Value > DateTime.Parse("1/1/1753"))
-                            {
-                                nmaApproveDateCard = invitation.NMAApproveDate.Value.ToString("dd.MM.yyyy");
-                            }
-
-                            string iishfApproveDateCard = "Pending IISHF Approval";
-                            if (invitation.IISHFApproveDate != DateTime.MinValue && invitation.IISHFApproveDate != DateTime.Parse("1/1/1753"))
-                            {
-                                iishfApproveDateCard = invitation.IISHFApproveDate.Value.ToString("dd.MM.yyyy");
-                            }
-                        }
                         <div class="card mb-3 shadow-sm">
                             <div class="card-header bg-light fw-semibold">
-                                @invitation.EventName — @invitation.TeamName
+                                @inv.EventName — @inv.TeamName
                             </div>
                             <div class="card-body p-3">
                                 <dl class="row mb-0 small">
                                     <dt class="col-6 text-muted">Event Dates</dt>
-                                    <dd class="col-6">@invitation.EventStartDate.ToString("dd.MM.yyyy") – @invitation.EventEndDate.ToString("dd.MM.yyyy")</dd>
+                                    <dd class="col-6">@inv.EventStartDate.ToString("dd.MM.yyyy") – @inv.EventEndDate.ToString("dd.MM.yyyy")</dd>
 
                                     <dt class="col-6 text-muted">ITC Submission Date</dt>
-                                    <dd class="col-6">@itcSubmittedDateCard</dd>
+                                    <dd class="col-6">@ItcSubmittedLabel(inv)</dd>
 
                                     <dt class="col-6 text-muted">ITC Submitted By</dt>
-                                    <dd class="col-6">@invitation.ITCSubmittedBy</dd>
+                                    <dd class="col-6">@inv.ITCSubmittedBy</dd>
 
                                     <dt class="col-6 text-muted">NMA Approval Date</dt>
-                                    <dd class="col-6">@nmaApproveDateCard</dd>
+                                    <dd class="col-6">@NmaApproveLabel(inv)</dd>
 
                                     <dt class="col-6 text-muted">NMA Approver</dt>
-                                    <dd class="col-6">@invitation.NMAApprover</dd>
+                                    <dd class="col-6">@inv.NMAApprover</dd>
 
                                     <dt class="col-6 text-muted">IISHF Approval Date</dt>
-                                    <dd class="col-6">@iishfApproveDateCard</dd>
+                                    <dd class="col-6">@IishfApproveLabel(inv)</dd>
 
                                     <dt class="col-6 text-muted">IISHF Approver</dt>
-                                    <dd class="col-6">@invitation.IISHFApprover</dd>
+                                    <dd class="col-6">@inv.IISHFApprover</dd>
                                 </dl>
                             </div>
-                            <div class="card-footer bg-white border-top-0 pt-0 pb-3 px-3">
-                                @if (invitation.CanApprove)
+                            <div class="card-footer bg-white border-top-0 pb-3 px-3">
+                                @if (inv.CanApprove)
                                 {
-                                    var link = $"/itc?team={invitation.EventTeamId}&approver={user.Key}";
-                                    <a href="@link" class="btn btn-custom-save w-100">Review</a>
+                                    <a href="/itc?team=@inv.EventTeamId&approver=@user.Key" class="btn btn-custom-save w-100">Review</a>
                                 }
                                 else
                                 {
