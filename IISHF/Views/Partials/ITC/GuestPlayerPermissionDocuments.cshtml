@@ -25,7 +25,7 @@
                                 <span>Permission letter for license:<br />@document.Name</span>
                         }
                         </div>
-                        <button class="btn btn-danger w-100" onclick="deletePermissionLetter(@document.Id, @file.Id, @document.Parent.Id)">Delete</button>
+                        <button class="btn btn-danger w-100" onclick="deletePermissionLetter(@document.Id, @file.Id, @document.Parent.Id, this)">Delete</button>
                     </div>
             }
         }
@@ -34,25 +34,23 @@
 
 <script>
 
-    function deletePermissionLetter(id, fileId, teamId) {
-
+    function deletePermissionLetter(id, fileId, teamId, btn) {
+        var $btn = $(btn);
         var tournamentId = $("#eventSelect").val();
+        setButtonLoading($btn);
         $.ajax({
             url: `/api/events/itc/guest-permission-letters/document/${id}/media/${fileId}`,
             type: 'DELETE',
             success: function (data) {
-                // Remove the row from the table
                 $.get('/umbraco/surface/events/GetPermissionDocuments', { tournamentId: tournamentId, teamId: teamId }, function (data) {
                     $('#documents').html(data);
                 });
             },
             error: function (xhr, status, error) {
+                resetButton($btn);
                 console.error("Error: " + error);
-                // Show alert that something went wrong
             }
         });
-
-
     }
 
 </script>

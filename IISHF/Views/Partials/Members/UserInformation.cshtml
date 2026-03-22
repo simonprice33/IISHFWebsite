@@ -50,16 +50,17 @@
         }, 1000)
 
         $("#update").on("click", function () {
+            var $btn = $(this);
 
-            // Create an object with the form data
             var formData = {
                 Name: $("#Name").val(),
                 Email: $("#Email").val(),
-                Username: $("#Email").val(), // Assuming you want to duplicate the Email value
+                Username: $("#Email").val(),
                 Password: $("#Password").val() === "" ? null : $("#Password").val(),
                 ConfirmPassword: $("#ConfirmPassword").val() === "" ? null : $("#ConfirmPassword").val()
             };
 
+            setButtonLoading($btn);
             $.ajax({
                 type: "PUT",
                 url: "/api/account/update-details",
@@ -67,19 +68,16 @@
                 contentType: "application/json; charset=utf-8",
                 dataType: "json",
                 success: function (result) {
-                    console.log("Updated successfully");
+                    resetButton($btn);
                     var html = "<div class=\"alert alert-success\" role=\"alert\">Your details have been updated</div>"
                     $("#successResult").html(html);
-                    // Slide down the div
                     $("#successResult").slideDown(500);
-
-                    // Set a timeout to slide up the div after 5 seconds
                     setTimeout(function () {
                         $("#successResult").slideUp(500);
                     }, 5000);
-
                 },
                 error: function (result) {
+                    resetButton($btn);
                     console.log(result);
                 }
             });

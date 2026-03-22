@@ -942,16 +942,17 @@
         var url = `/api/events/itc/team/tournament/${eventSelectValue}/team/${encodedTeamName}/roster-member/${rosterId}`
         // var url = `/api/events/itc/team/tournament/${eventSelectValue}/team/${teamName}/roster-member/${rosterId}`
         // var encodedUrl = encodeURI(url);
+        var $btn = $(button);
+        setButtonLoading($btn);
         $.ajax({
             url: url,
             type: 'DELETE',
             success: function (data) {
-                // Remove the row from the table
                 row.remove();
             },
             error: function (xhr, status, error) {
+                resetButton($btn);
                 console.error("Error: " + error);
-                // Show alert that something went wrong
             }
         });
     }

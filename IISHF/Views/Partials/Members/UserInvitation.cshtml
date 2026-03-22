@@ -406,17 +406,19 @@
 
             console.log(jsonstring)
 
+            var $btn = $('#btnSend');
+            setButtonLoading($btn);
             $.ajax({
                 url: `/api/account/invite-user`,
                 type: 'POST',
                 data: jsonstring,
                 contentType: 'application/json',
                 success: function (data) {
-                   
+                    resetButton($btn);
                 },
                 error: function (xhr, status, error) {
+                    resetButton($btn);
                     console.error("Error: " + error);
-                    // Show alert that something went wrong
                 }
             })
         });

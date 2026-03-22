@@ -477,7 +477,7 @@
             $tr.find("td").eq(2).html(lockedHtml);
         }
 
-        function saveFromModal() {
+        function saveFromModal($btn) {
             showEditError(null);
 
             var userId = ($("#umEditUserId").val() || "").trim();
@@ -490,28 +490,34 @@
                 roles: role ? [role] : []
             };
 
+            if ($btn) setButtonLoading($btn);
             return $.ajax({
                 url: "/umbraco/api/accountusers/members",
                 method: "PUT",
                 contentType: "application/json",
                 data: JSON.stringify(payload)
             }).then(function () {
+                if ($btn) resetButton($btn);
                 applyModalChangesToRow(userId);
                 showEditSuccess("User updated successfully.");
                 showSuccess("User updated successfully.");
             }).fail(function (xhr) {
+                if ($btn) resetButton($btn);
                 showEditError(xhr && xhr.responseText ? xhr.responseText : "Failed to save user.");
             });
         }
 
-        function startPasswordResetById(userId) {
+        function startPasswordResetById(userId, $btn) {
+            if ($btn) setButtonLoading($btn);
             return $.ajax({
                 url: "/umbraco/api/accountusers/members/" + encodeURIComponent(userId) + "/password-reset",
                 method: "POST"
             }).then(function () {
+                if ($btn) resetButton($btn);
                 showEditSuccess("Password reset email sent.");
                 showSuccess("Password reset email sent.");
             }).fail(function (xhr) {
+                if ($btn) resetButton($btn);
                 showEditError(xhr && xhr.responseText ? xhr.responseText : "Failed to start password reset.");
             });
         }
@@ -536,13 +542,13 @@
         });
 
         $("#umEditSave").on("click", function () {
-            saveFromModal();
+            saveFromModal($(this));
         });
 
         $("#umEditResetPw").on("click", function () {
             var userId = ($("#umEditUserId").val() || "").trim();
             if (!userId) return;
-            startPasswordResetById(userId);
+            startPasswordResetById(userId, $(this));
         });
 
     })();

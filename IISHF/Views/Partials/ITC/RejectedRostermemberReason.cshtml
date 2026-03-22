@@ -66,6 +66,7 @@
         })
 
         $('#reject').on('click', function () {
+            var $btn = $(this);
 
             var approvedRosterMembers = []; // Initialize an empty array to store player data
 
@@ -99,6 +100,7 @@
                 RosterApprovals: approvedRosterMembers
             }
 
+            setButtonLoading($btn);
             $.ajax({
                 type: "PUT",
                 url: encodedUrl,
@@ -106,10 +108,10 @@
                 contentType: "application/json; charset=utf-8",
                 dataType: "json",
                 success: function (result) {
-
                     window.location = "/my-account";
                 },
                 error: function (result) {
+                    resetButton($btn);
                     console.log(result);
                 }
             });
