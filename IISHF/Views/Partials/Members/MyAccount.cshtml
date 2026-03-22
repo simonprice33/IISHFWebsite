@@ -212,14 +212,50 @@
 </div>
 
 <script>
-    // Same UX behaviour as Events: on mobile, scroll tab content into view when a tab is selected.
     $(document).ready(function () {
+
+        // Map URL-friendly hash → tab trigger element ID
+        var hashToTab = {
+            '#my-details':            '#v-pills-details-tab',
+            '#invite-users':          '#v-pills-invite-tab',
+            '#user-management':       '#v-pills-users-tab',
+            '#tournament-management': '#v-pills-tournament-tab',
+            '#invitations':           '#v-pills-invitations-tab',
+            '#approvals':             '#v-pills-approvals-tab'
+        };
+
+        // Map tab pane ID → URL-friendly hash
+        var tabToHash = {
+            '#v-pills-details':    '#my-details',
+            '#v-pills-invite':     '#invite-users',
+            '#v-pills-users':      '#user-management',
+            '#v-pills-tournament': '#tournament-management',
+            '#v-pills-invitations':'#invitations',
+            '#v-pills-approvals':  '#approvals'
+        };
+
         $('a[data-bs-toggle="pill"]').on('shown.bs.tab', function (e) {
+            // Update URL hash without scrolling or creating a history entry
+            var hash = tabToHash[$(e.target).attr('href')];
+            if (hash) {
+                history.replaceState(null, null, hash);
+            }
+
+            // On mobile, scroll tab content into view
             if ($(window).width() <= 768) {
                 var target = $(e.target).attr("href");
                 var offset = $(target).offset().top - 75;
                 $('html, body').animate({ scrollTop: offset }, 500);
             }
         });
+
+        // On load, activate the tab that matches the current URL hash
+        var currentHash = window.location.hash;
+        if (currentHash && hashToTab[currentHash]) {
+            var $trigger = $(hashToTab[currentHash]);
+            if ($trigger.length) {
+                bootstrap.Tab.getOrCreateInstance($trigger[0]).show();
+            }
+        }
     });
 </script>
