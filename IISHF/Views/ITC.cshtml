@@ -1521,11 +1521,10 @@
 
     function submit(isDraft, btnEl) {
         var $btn = $(btnEl);
-        $btn.prop('disabled', true).data('original-text', $btn.html());
-        $btn.html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> ' + $btn.data('original-text'));
+        setButtonLoading($btn);
 
         if (!isDraft && !validateForms()) {
-            $btn.prop('disabled', false).html($btn.data('original-text'));
+            resetButton($btn);
             return;
         }
 
@@ -1539,7 +1538,7 @@
             contentType: "application/json; charset=utf-8",
             dataType: "json",
             success: function (result) {
-                $btn.prop('disabled', false).html($btn.data('original-text'));
+                resetButton($btn);
                 console.log("Sending results to update row ids");
                 updateRowIds(result);
 
@@ -1552,7 +1551,7 @@
                 }
             },
             error: function (xhr) {
-                $btn.prop('disabled', false).html($btn.data('original-text'));
+                resetButton($btn);
                 console.log(xhr);
 
                 var errorMsg = 'An error occurred while submitting the ITC. Please try again.';

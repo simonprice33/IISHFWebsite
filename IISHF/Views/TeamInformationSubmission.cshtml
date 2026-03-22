@@ -1024,14 +1024,7 @@
             submit(false, this)
         });
 
-        function setButtonLoading($btn) {
-            $btn.prop('disabled', true).data('original-text', $btn.html());
-            $btn.html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> ' + $btn.data('original-text'));
-        }
-
-        function resetButton($btn) {
-            $btn.prop('disabled', false).html($btn.data('original-text'));
-        }
+        // setButtonLoading / resetButton are defined globally in Main.cshtml
 
         function submit(isDraft, btnEl) {
             var $btn = $(btnEl);

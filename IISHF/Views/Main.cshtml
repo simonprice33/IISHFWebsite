@@ -171,4 +171,27 @@
     });
 </script>
 
+<script>
+    /**
+     * Global button loading helpers.
+     * Use these on any button that triggers a POST, PUT or DELETE action so the
+     * user always gets visual feedback that something is happening.
+     *
+     * Usage:
+     *   var $btn = $(this);
+     *   setButtonLoading($btn);
+     *   $.ajax({ ... })
+     *     .then(function () { resetButton($btn); })
+     *     .fail(function () { resetButton($btn); });
+     */
+    function setButtonLoading($btn) {
+        $btn.prop('disabled', true).data('iishf-original-html', $btn.html());
+        $btn.html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>' + $btn.data('iishf-original-html'));
+    }
+
+    function resetButton($btn) {
+        $btn.prop('disabled', false).html($btn.data('iishf-original-html'));
+    }
+</script>
+
 </html> 

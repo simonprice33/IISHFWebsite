@@ -935,15 +935,15 @@
             tmConfirm(
                 "Reset ITC submission status for ALL teams in this event? This will clear ITC submitted dates and submitted-by fields for every team.",
                 function () {
-                    $btn.prop("disabled", true).text("Resetting…");
+                    setButtonLoading($btn);
                     $.ajax({
                         url: "/umbraco/api/tournamentmanagement/events/" + encodeURIComponent(state.selectedEventYearKey) + "/teams/itc-submission-status",
                         method: "DELETE"
                     }).then(function (res) {
-                        $btn.prop("disabled", false).text("Reset All ITC Submissions");
+                        resetButton($btn);
                         showSuccess("ITC submission status reset for " + (res && res.resetCount != null ? res.resetCount : "all") + " team(s).");
                     }).fail(function (xhr) {
-                        $btn.prop("disabled", false).text("Reset All ITC Submissions");
+                        resetButton($btn);
                         showError(xhr && xhr.responseText ? xhr.responseText : "Failed to reset ITC submission statuses.");
                     });
                 },
@@ -958,15 +958,15 @@
             tmConfirm(
                 "Reset submission status for ALL teams in this event? This will clear submitted dates and submitted-by fields for every team.",
                 function () {
-                    $btn.prop("disabled", true).text("Resetting…");
+                    setButtonLoading($btn);
                     $.ajax({
                         url: "/umbraco/api/tournamentmanagement/events/" + encodeURIComponent(state.selectedEventYearKey) + "/teams/submission-status",
                         method: "DELETE"
                     }).then(function (res) {
-                        $btn.prop("disabled", false).text("Reset All Submissions");
+                        resetButton($btn);
                         showSuccess("Submission status reset for " + (res && res.resetCount != null ? res.resetCount : "all") + " team(s).");
                     }).fail(function (xhr) {
-                        $btn.prop("disabled", false).text("Reset All Submissions");
+                        resetButton($btn);
                         showError(xhr && xhr.responseText ? xhr.responseText : "Failed to reset submission statuses.");
                     });
                 },
@@ -1046,7 +1046,7 @@
             "Reset this team's submission status? This will clear the submission date and submitted-by fields.",
             function () {
                 var teamKey = $("#tmEditTeamKey").val();
-                $btn.prop("disabled", true).text("Resetting…");
+                setButtonLoading($btn);
 
                 $.ajax({
                     url: "/umbraco/api/accountusers/tournament-teams/" + encodeURIComponent(teamKey) + "/submission-status",
@@ -1055,11 +1055,11 @@
                     $("#tmSubmitted").text("No").attr("class", "badge bg-secondary");
                     $("#tmSubmissionDate").text("—");
                     $("#tmSubmittedBy").text("—");
-                    $btn.addClass("d-none").prop("disabled", false).text("Reset Submission");
+                    $btn.addClass("d-none"); resetButton($btn);
                     $("#tmResetSuccess").text("Submission status reset successfully.").removeClass("d-none");
                     setTimeout(function () { $("#tmResetSuccess").addClass("d-none"); }, 4000);
                 }).fail(function (xhr) {
-                    $btn.prop("disabled", false).text("Reset Submission");
+                    resetButton($btn);
                     $("#tmResetError")
                         .text(xhr && xhr.responseText ? xhr.responseText : "Failed to reset submission status.")
                         .removeClass("d-none");
@@ -1075,7 +1075,7 @@
             "Reset this team's ITC submission status? This will clear the ITC submission date and submitted-by fields.",
             function () {
                 var teamKey = $("#tmEditTeamKey").val();
-                $btn.prop("disabled", true).text("Resetting…");
+                setButtonLoading($btn);
 
                 $.ajax({
                     url: "/umbraco/api/accountusers/tournament-teams/" + encodeURIComponent(teamKey) + "/itc-submission-status",
@@ -1084,11 +1084,11 @@
                     $("#tmItcSubmitted").text("No").attr("class", "badge bg-secondary");
                     $("#tmItcSubmissionDate").text("—");
                     $("#tmItcSubmittedBy").text("—");
-                    $btn.addClass("d-none").prop("disabled", false).text("Reset ITC Submission");
+                    $btn.addClass("d-none"); resetButton($btn);
                     $("#tmResetSuccess").text("ITC submission status reset successfully.").removeClass("d-none");
                     setTimeout(function () { $("#tmResetSuccess").addClass("d-none"); }, 4000);
                 }).fail(function (xhr) {
-                    $btn.prop("disabled", false).text("Reset ITC Submission");
+                    resetButton($btn);
                     $("#tmResetError")
                         .text(xhr && xhr.responseText ? xhr.responseText : "Failed to reset ITC submission status.")
                         .removeClass("d-none");
