@@ -225,6 +225,52 @@
 
 <script>
     $(document).ready(function () {
+
+        // Map URL-friendly hash → tab trigger element ID
+        var hashToTab = {
+            '#tournament-information': '#v-pills-info-tab',
+            '#teams':                  '#v-pills-teams-tab',
+            '#group-standings':        '#v-pills-standings-tab',
+            '#schedule-and-results':   '#v-pills-schedule-tab',
+            '#final-placements':       '#v-pills-placements-tab',
+            '#player-statistics':      '#v-pills-player-stats-tab',
+            '#media':                  '#v-pills-media-tab',
+            '#documents':              '#v-pills-documents-tab'
+        };
+
+        // Map tab pane ID → URL-friendly hash
+        var tabToHash = {
+            '#v-pills-info':         '#tournament-information',
+            '#v-pills-teams':        '#teams',
+            '#v-pills-standings':    '#group-standings',
+            '#v-pills-schedule':     '#schedule-and-results',
+            '#v-pills-placements':   '#final-placements',
+            '#v-pills-player-stats': '#player-statistics',
+            '#v-pills-media':        '#media',
+            '#v-pills-documents':    '#documents'
+        };
+
+        // Update hash in URL (no scroll, no history entry) when a tab is shown
+        $('a[data-bs-toggle="pill"]').on('shown.bs.tab', function (e) {
+            var hash = tabToHash[$(e.target).attr('href')];
+            if (hash) {
+                history.replaceState(null, null, hash);
+            }
+        });
+
+        // On load, activate the tab that matches the current URL hash
+        var currentHash = window.location.hash;
+        if (currentHash && hashToTab[currentHash]) {
+            var $trigger = $(hashToTab[currentHash]);
+            if ($trigger.length) {
+                bootstrap.Tab.getOrCreateInstance($trigger[0]).show();
+            }
+        }
+    });
+</script>
+
+<script>
+    $(document).ready(function () {
         var connection = new signalR.HubConnectionBuilder()
             .withUrl("/dataHub") // Ensure this matches your SignalR hub endpoint
             .configureLogging(signalR.LogLevel.Information)
