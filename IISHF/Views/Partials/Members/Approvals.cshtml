@@ -45,8 +45,8 @@
             }
             else
             {
-                <!-- Desktop table: custom 1600px+ breakpoint (sidebar takes ~300px so xxl=1400 isn't enough) -->
-                <div class="approvals-table-wrapper">
+                <!-- Desktop table: shown via JS at 1600px+ -->
+                <div id="approvalsTable" style="display:none; overflow-x:auto;">
                     <table class="table table-bordered table-hover table-sm align-middle mb-0 small">
                         <thead class="table-light">
                             <tr>
@@ -91,8 +91,8 @@
                     </table>
                 </div>
 
-                <!-- Cards: below custom 1600px breakpoint -->
-                <div class="approvals-cards-wrapper">
+                <!-- Cards: shown via JS below 1600px -->
+                <div id="approvalsCards" style="display:block;">
                     @foreach (var inv in approvals)
                     {
                         <div class="card mb-3 shadow-sm">
@@ -141,3 +141,26 @@
         </div>
     </div>
 </div>
+
+<script>
+    (function () {
+        var TABLE_BREAKPOINT = 1600;
+
+        function updateApprovalsLayout() {
+            var tableEl = document.getElementById('approvalsTable');
+            var cardsEl = document.getElementById('approvalsCards');
+            if (!tableEl || !cardsEl) return;
+
+            if (window.innerWidth >= TABLE_BREAKPOINT) {
+                tableEl.style.display = 'block';
+                cardsEl.style.display  = 'none';
+            } else {
+                tableEl.style.display = 'none';
+                cardsEl.style.display  = 'block';
+            }
+        }
+
+        updateApprovalsLayout();
+        window.addEventListener('resize', updateApprovalsLayout);
+    })();
+</script>

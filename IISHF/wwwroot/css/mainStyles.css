@@ -143,14 +143,3 @@ footer {
     width: 14rem;
     margin-right: 10px;  /* Adjust spacing between cards as needed */
 }
-
-/* Approvals responsive table / card toggle
-   Table only shows at 1600px+ because the sidebar (~300px) means
-   Bootstrap xxl (1400px) is still too narrow for all 10 columns. */
-.approvals-table-wrapper { display: none; overflow-x: auto; }
-.approvals-cards-wrapper  { display: block; }
-
-@media (min-width: 1600px) {
-    .approvals-table-wrapper { display: block; }
-    .approvals-cards-wrapper  { display: none; }
-}
