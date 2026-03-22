@@ -2054,7 +2054,8 @@
        // Check the checkbox's state on page load
     updateCheckboxAppearance();
 
-    $('#rejectWithReasons').on('click', function () { 
+    $('#rejectWithReasons').on('click', function () {
+        var $btn = $(this);
 
         $('#submissionErrors').hide();
         $('#submissionErrors').empty()
@@ -2069,11 +2070,9 @@
         });
 
         if (notCheckedPlayerIds.length > 0) {
-            // Serialize the array into a query string format that ASP.NET can bind to an array
             var queryString = $.param({ 'playerIds': notCheckedPlayerIds }, true);
-
-            // Send the AJAX request
-            GetRejectionReasons(queryString)
+            setButtonLoading($btn);
+            GetRejectionReasons(queryString, $btn);
         } else {
             console.log("All players have been checked.");
         }
@@ -2105,32 +2104,28 @@
     });
 
 
-        function GetRejectionReasons(queryString) {
-
-            // Send the AJAX request
+        function GetRejectionReasons(queryString, $btn) {
             $.ajax({
-                url: '/umbraco/surface/events/GetRejectReasons?' + queryString, // Note: Query string is appended to the URL
+                url: '/umbraco/surface/events/GetRejectReasons?' + queryString,
                 type: 'GET',
                 success: function(response) {
-                $("#reasons").hide()
-
-                    // Handle the successful response here
-                    $("#reasons").html(response);
-                     $("#reasons").slideDown()
+                    if ($btn) resetButton($btn);
+                    $("#reasons").hide().html(response).slideDown();
                 },
                 error: function(xhr) {
-                    // Handle error here
+                    if ($btn) resetButton($btn);
                     console.error("Error: " + xhr.statusText);
                 }
             });
         }
 
    $('#nmaApprove,  #iishfApprove').on('click', function() {
-           $('#submissionErrors').hide();
-            $('#submissionErrors').empty()
+        var $btn = $(this);
+        $('#submissionErrors').hide();
+        $('#submissionErrors').empty();
 
-       var id = this.id; 
-       var identifier = id.split('Approve')[0]; 
+       var id = this.id;
+       var identifier = id.split('Approve')[0];
         var approvedRosterMembers = []; // Initialize an empty array to store player data
         var notApprovedRosterMembers = []
 
@@ -2194,17 +2189,18 @@
        var json = {
        RosterApprovals : approvedRosterMembers}
 
-         $.ajax({
+        setButtonLoading($btn);
+        $.ajax({
             type: "PUT",
             url: url,
             data: JSON.stringify(json),
             contentType: "application/json; charset=utf-8",
             dataType: "json",
             success: function (result) {
-
                 window.location = "/my-account";
             },
             error: function (result) {
+                resetButton($btn);
                 console.log(result);
             }
         });
