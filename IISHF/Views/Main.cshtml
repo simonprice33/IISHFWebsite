@@ -185,12 +185,12 @@
      *     .fail(function () { resetButton($btn); });
      */
     function setButtonLoading($btn) {
-        $btn.prop('disabled', true).data('iishf-original-html', $btn.html());
+        $btn.addClass('disabled').attr('aria-disabled', 'true').data('iishf-original-html', $btn.html());
         $btn.html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>' + $btn.data('iishf-original-html'));
     }
 
     function resetButton($btn) {
-        $btn.prop('disabled', false).html($btn.data('iishf-original-html'));
+        $btn.removeClass('disabled').removeAttr('aria-disabled').html($btn.data('iishf-original-html'));
     }
 </script>
 
