@@ -974,8 +974,10 @@
             errors.push('Player last name is required');
         }
 
-        if (!dateOfBirth || dateOfBirth === "" || dateOfBirth === "01.01.0001") {
-            errors.push('Date of birth is requried');
+        if (!dateOfBirth || dateOfBirth === "") {
+            errors.push('Date of birth is required');
+        } else if (dateOfBirth === "01.01.0001" || dateOfBirth === "01.01.1753") {
+            errors.push('Date of birth is out of range — please update this player\'s date of birth');
         }
 
         if (!nationality || nationality === "") {
@@ -991,7 +993,7 @@
         }
         var isFemale = gender !== "" && gender === "Female";
         var ageGroup = $("#ageGroup").text();
-        if (dateOfBirth !== "01.01.0001" && !validateAge(dateOfBirth, ageGroup, isFemale)) {
+        if (dateOfBirth && dateOfBirth !== "01.01.0001" && dateOfBirth !== "01.01.1753" && !validateAge(dateOfBirth, ageGroup, isFemale)) {
             errors.push('Player is outside of the designated age range for this event');
         }
 
@@ -1010,8 +1012,10 @@
             errors.push('Official last name is required');
         }
 
-        if (!dateOfBirth || dateOfBirth === "" || dateOfBirth === "01.01.0001") {
-            errors.push('Date of birth is requried');
+        if (!dateOfBirth || dateOfBirth === "") {
+            errors.push('Date of birth is required');
+        } else if (dateOfBirth === "01.01.0001" || dateOfBirth === "01.01.1753") {
+            errors.push('Date of birth is out of range — please update this official\'s date of birth');
         }
 
         if (!nationality || nationality === "") {
@@ -1713,12 +1717,12 @@
                 dateOfBirth = null;
             }
 
-            // Split the date into [day, month, year]
-            var parts = dateOfBirth.split(".");
-
-            // Rearrange the parts into yyyy-mm-dd format
-            // Note: parts index starts from 0, so parts[0] is day, parts[1] is month, parts[2] is year
-            var formattedDate = parts[2] + "-" + parts[1] + "-" + parts[0];
+            var formattedDate = null;
+            if (dateOfBirth) {
+                // Split the date into [day, month, year] and rearrange into yyyy-mm-dd format
+                var parts = dateOfBirth.split(".");
+                formattedDate = parts[2] + "-" + parts[1] + "-" + parts[0];
+            }
 
             formData.ItcRosterMembers.push({
                 "Id": rosterId,

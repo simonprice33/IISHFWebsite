@@ -39,5 +39,10 @@ namespace IISHF.Core.Hubs
         {
             await Clients.All.SendAsync("UpdateFinalPlacement", year, shortCode);
         }
+
+        public async Task UpdateLiveFeeds(int year, string titleEvent)
+        {
+            await Clients.All.SendAsync("UpdateLiveFeeds", year, titleEvent);
+        }
     }
 }

@@ -1,8 +1,8 @@
-﻿@using IISHF.Core.Controllers
+@using IISHF.Core.Controllers
 @using MailKit.Search
 @model IISHF.Core.Models.ScheduleAndResultsViewModel
 
-<div class="container">
+<div>
     <div class="row">
         <div class="col-12">
             <h1 class="text-center mb-5 title">Schedule and Results</h1>
@@ -22,29 +22,29 @@
                             {
                                     if (!string.IsNullOrWhiteSpace(game.Group))
                                     {
-                                        <div class="badge bg-secondary text-white text-center">Game @game.GameNumber - Group : @game.Group - @game.GameDateTime.ToString("f") <br /> <a href="@game.GameSheetUrl" class="text-white" target="_blank">View Game Sheet </a></div>
+                                    <div class="badge bg-secondary text-white text-center game-header-badge" style="line-height: normal">Game @game.GameNumber - Group : @game.Group - @game.GameDateTime.ToString("f") <br /> <a href="@game.GameSheetUrl" class="text-white" target="_putblank">View Game Sheet </a></div>
                                     }
                                     else
                                     {
-                                    <div class="text-center badge bg-secondary text-white">Game @game.GameNumber -@game.Remarks <br /> @game.GameDateTime.ToString("f") <br /> <a href="@game.GameSheetUrl" class="text-white" target="_blank">View Game Sheet </a></div>
+                                    <div class="text-center badge bg-secondary text-white game-header-badge" style="line-height: normal">Game @game.GameNumber -@game.Remarks <br /> @game.GameDateTime.ToString("f") <br /> <a href="@game.GameSheetUrl" class="text-white" target="_blank">View Game Sheet </a></div>
                                     }
                             }
                             else
                             {
                                 if (!string.IsNullOrWhiteSpace(game.Group.Trim()))
                                 {
-                                    <div class="badge bg-secondary text-white text-center">Game @game.GameNumber - Group : @game.Group - @game.GameDateTime.ToString("f")</div>
+                                    <div class="badge bg-secondary text-white text-center game-header-badge" style="line-height: normal">Game @game.GameNumber - Group : @game.Group - @game.GameDateTime.ToString("f")</div>
                                 }
                                 else
                                 {
-                                    <div class="text-center badge bg-secondary text-white">Game @game.GameNumber - @game.Remarks <br /> @game.GameDateTime.ToString("f")</div>
+                                    <div class="text-center badge bg-secondary text-white game-header-badge" style="line-height: normal">Game @game.GameNumber - @game.Remarks <br /> @game.GameDateTime.ToString("f")</div>
                                 }
                             }
 
-                           
+
                         }
                     </div>
-                    
+
                     <div class="col team home-team text-center">
                         <div class="col-sm-2 col-lg-2 text-start">
                             <img id="homeTeamImg_@game.GameNumber" class="img img-fluid" style="height: 45px; width: 45px" src="@game.HomeTeamLogoUrl" alt="@game.HomeTeam" />
@@ -192,7 +192,7 @@
             $("#awayScore_" + gameNumber).text(awayScore);
 
             console.log("Updating scores")
-        }); 
+        });
 
         function updateTeamAndLogo(game) {
             // Update team names and logos based on game number

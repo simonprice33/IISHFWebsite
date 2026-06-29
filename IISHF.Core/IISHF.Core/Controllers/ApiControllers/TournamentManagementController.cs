@@ -1,6 +1,8 @@
 ﻿using DocumentFormat.OpenXml.Office2010.Excel;
+using IISHF.Core.Infrastructure.Database.Models;
 using IISHF.Core.Interfaces;
 using IISHF.Core.Models;
+using IISHF.Core.Services.Data;
 using IISHF.Core.State;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -35,6 +37,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         private readonly IShortStringHelper _shortStringHelper;
         private readonly IContentTypeBaseServiceProvider _contentTypeBaseServiceProvider;
         private readonly ITournamentService _tournamentService;
+        private readonly SqlTournamentDataService _tournamentData;
 
         public TournamentManagementController(
             IPublishedContentQuery contentQuery,
@@ -44,7 +47,8 @@ namespace IISHF.Core.Controllers.ApiControllers
             MediaUrlGeneratorCollection mediaUrlGenerators,
             IShortStringHelper shortStringHelper,
             IContentTypeBaseServiceProvider contentTypeBaseServiceProvider,
-            ITournamentService tournamentService)
+            ITournamentService tournamentService,
+            SqlTournamentDataService tournamentData)
         {
             _contentQuery = contentQuery;
             _contentService = contentService;
@@ -54,6 +58,7 @@ namespace IISHF.Core.Controllers.ApiControllers
             _shortStringHelper = shortStringHelper;
             _contentTypeBaseServiceProvider = contentTypeBaseServiceProvider;
             _tournamentService = tournamentService;
+            _tournamentData = tournamentData;
         }
 
         // -----------------------------
@@ -277,8 +282,8 @@ namespace IISHF.Core.Controllers.ApiControllers
             public string NmaIso3 { get; set; }
         }
 
-        [HttpPost("events/{eventYearNodeKey:guid}/teams/add")] 
-        public IActionResult AddTeamToEvent([FromRoute] Guid eventYearNodeKey, [FromBody] AddTeamRequest req)
+        [HttpPost("events/{eventYearNodeKey:guid}/teams/add")]
+        public async Task<IActionResult> AddTeamToEvent([FromRoute] Guid eventYearNodeKey, [FromBody] AddTeamRequest req)
         {
             if (req == null) return BadRequest("Missing body.");
             if (req.TeamKey == Guid.Empty) return BadRequest("reportedTeamKey is required.");
@@ -342,6 +347,21 @@ namespace IISHF.Core.Controllers.ApiControllers
             if (!result.Success)
                 return BadRequest("Failed to create/publish team node.");
 
+            // Dual-write to SQL
+            var nmaNode = req.NmaKey != Guid.Empty ? _contentQuery.Content(req.NmaKey) : null;
+            await _tournamentData.UpsertTournamentTeamAsync(new TournamentTeamRow
+            {
+                TournamentKey = yearNode.Key,
+                TournamentName = yearNode.Name,
+                TeamKey       = content.Key,
+                TeamName      = content.Name,
+                NmaTeamKey    = req.TeamKey,
+                NmaTeamId     = req.TeamId,
+                NmaKey        = req.NmaKey != Guid.Empty ? req.NmaKey : null,
+                NmaName       = nmaNode?.Name,
+                CountryIso3   = iso3
+            });
+
             return Ok(new
             {
                 created = true,
@@ -380,7 +400,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         }
 
         [HttpPost("events/{eventYearNodeKey:guid}/teams/link")]
-        public IActionResult LinkTournamentTeam([FromRoute] Guid eventYearNodeKey, [FromBody] LinkTeamRequest req)
+        public async Task<IActionResult> LinkTournamentTeam([FromRoute] Guid eventYearNodeKey, [FromBody] LinkTeamRequest req)
         {
             if (req == null) return BadRequest("Missing body.");
             if (req.TournamentTeamKey == Guid.Empty) return BadRequest("tournamentTeamKey is required.");
@@ -430,11 +450,26 @@ namespace IISHF.Core.Controllers.ApiControllers
             if (!result.Success)
                 return BadRequest("Failed to save/publish link.");
 
+            // Dual-write to SQL
+            var nmaNode = req.NmaKey != Guid.Empty ? _contentQuery.Content(req.NmaKey) : null;
+            await _tournamentData.UpsertTournamentTeamAsync(new TournamentTeamRow
+            {
+                TournamentKey  = yearNode.Key,
+                TournamentName = yearNode.Name,
+                TeamKey        = tournamentTeam.Key,
+                TeamName       = tournamentTeam.Name,
+                NmaTeamKey     = req.TeamKey,
+                NmaTeamId      = req.TeamId,
+                NmaKey         = req.NmaKey != Guid.Empty ? req.NmaKey : null,
+                NmaName        = nmaNode?.Name,
+                CountryIso3    = iso3
+            });
+
             return Ok(new { linked = true, message = "Tournament team linked to reported team." });
         }
 
         [HttpDelete("events/{eventYearNodeKey:guid}/teams/{teamKey:guid}")]
-        public IActionResult RemoveTeamFromEvent([FromRoute] Guid eventYearNodeKey, [FromRoute] Guid teamKey)
+        public async Task<IActionResult> RemoveTeamFromEvent([FromRoute] Guid eventYearNodeKey, [FromRoute] Guid teamKey)
         {
             if (eventYearNodeKey == Guid.Empty) return BadRequest("eventYearNodeKey is required.");
             if (teamKey == Guid.Empty) return BadRequest("teamKey is required.");
@@ -458,6 +493,9 @@ namespace IISHF.Core.Controllers.ApiControllers
             if (result == null || !result.Success)
                 return BadRequest("Failed to delete team.");
 
+            // Remove from SQL too (also cascades roster members via stored proc)
+            await _tournamentData.DeleteTournamentTeamAsync(yearNode.Key, teamKey);
+
             return Ok(new { removed = true, message = "Team removed from event." });
         }
 
@@ -466,11 +504,11 @@ namespace IISHF.Core.Controllers.ApiControllers
         // PUT /umbraco/api/tournamentmanagement/events/{eventYearNodeKey}/teams/{eventTeamKey}/link
         // -----------------------------
         [HttpPut("events/{eventYearNodeKey:guid}/teams/{eventTeamKey:guid}/link")]
-        public IActionResult LinkExistingTournamentTeam([FromRoute] Guid eventYearNodeKey, [FromRoute] Guid eventTeamKey, [FromBody] LinkTeamRequest req)
+        public async Task<IActionResult> LinkExistingTournamentTeam([FromRoute] Guid eventYearNodeKey, [FromRoute] Guid eventTeamKey, [FromBody] LinkTeamRequest req)
         {
             if (req == null) return BadRequest("Missing body.");
             req.TournamentTeamKey = eventTeamKey;
-            return LinkTournamentTeam(eventYearNodeKey, req);
+            return await LinkTournamentTeam(eventYearNodeKey, req);
         }
 
         // -----------------------------
@@ -571,6 +609,7 @@ namespace IISHF.Core.Controllers.ApiControllers
             foreach (var team in teams)
             {
                 await _tournamentService.ResetTeamInformationSubmission(team);
+                await _tournamentData.ResetTeamSubmissionStatusAsync(yearNode.Key, team.Key);
             }
 
             return Ok(new { resetCount = teams.Count });
@@ -593,6 +632,7 @@ namespace IISHF.Core.Controllers.ApiControllers
             foreach (var team in teams)
             {
                 await _tournamentService.UnsubmitItc(team);
+                await _tournamentData.ResetTeamItcStatusAsync(yearNode.Key, team.Key);
             }
 
             return Ok(new { resetCount = teams.Count });
@@ -603,7 +643,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         // Updates core fields + logo media picker
         // -----------------------------
         [HttpPost("events/{eventYearNodeKey:guid}/teams/{tournamentTeamKey:guid}/update")]
-        public IActionResult UpdateTournamentTeam([FromRoute] Guid eventYearNodeKey, [FromRoute] Guid tournamentTeamKey, [FromBody] UpdateTournamentTeamRequest req)
+        public async Task<IActionResult> UpdateTournamentTeam([FromRoute] Guid eventYearNodeKey, [FromRoute] Guid tournamentTeamKey, [FromBody] UpdateTournamentTeamRequest req)
         {
             if (req == null) return BadRequest("Missing body.");
 
@@ -658,6 +698,17 @@ namespace IISHF.Core.Controllers.ApiControllers
             var result = _contentService.SaveAndPublish(content);
             if (!result.Success)
                 return BadRequest("Failed to save/publish tournament team.");
+
+            // Dual-write to SQL — logo stays in Umbraco only
+            await _tournamentData.UpsertTournamentTeamAsync(new TournamentTeamRow
+            {
+                TournamentKey  = yearNode.Key,
+                TournamentName = yearNode.Name,
+                TeamKey        = publishedTeam.Key,
+                TeamName       = req.Name?.Trim() ?? publishedTeam.Name,
+                CountryIso3    = req.CountryIso3?.Trim(),
+                Group          = req.Group?.Trim()
+            });
 
             return Ok(new { updated = true, message = "Tournament team updated." });
         }
@@ -750,7 +801,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         // Assigns hostImage using model.HostImage (media key GUID string)
         // -----------------------------
         [HttpPost("events/create")]
-        public IActionResult CreateEvent([FromBody] IISHF.Core.Models.TournamentModel model)
+        public async Task<IActionResult> CreateEvent([FromBody] IISHF.Core.Models.TournamentModel model)
         {
             if (model == null) return BadRequest("Missing model.");
             if (model.EventYear <= 0) return BadRequest("EventYear is required.");
@@ -814,6 +865,29 @@ namespace IISHF.Core.Controllers.ApiControllers
 
             _contentService.SaveAndPublish(iishfEvent);
 
+            // Dual-write to SQL — images and documents remain in Umbraco only
+            await _tournamentData.UpsertTournamentEventAsync(new TournamentEventRow
+            {
+                TournamentKey   = iishfEvent.Key,
+                TournamentName  = iishfEvent.Name,
+                SanctionNumber  = model.SanctionNumber,
+                EventYear       = model.EventYear,
+                IsChampionships = model.IsChampionships,
+                TitleEvent      = model.TitleEvent,
+                EventStartDate  = model.EventStartDate,
+                EventEndDate    = model.EventEndDate,
+                HostClub        = model.HostClub,
+                HostContact     = model.HostContact,
+                HostPhoneNumber = model.HostPhoneNumber,
+                HostEmail       = model.HostEmail,
+                HostWebsite     = model.HostWebsite,
+                VenueName       = model.VenueName,
+                VenueAddress    = model.VenueAddress,
+                RinkLength      = model.RinkLength,
+                RinkWidth       = model.RinkWidth,
+                RinkFloor       = model.RinkFloor
+            });
+
             return Ok(new
             {
                 created = true,
@@ -825,7 +899,7 @@ namespace IISHF.Core.Controllers.ApiControllers
 
 
         [HttpPut("events/team-information-submission-status/team/{teamId}/set-chase")]
-        public IActionResult SetLastChasedTime([FromRoute] Guid teamId,  [FromBody] SetChase model )
+        public async Task<IActionResult> SetLastChasedTime([FromRoute] Guid teamId, [FromBody] SetChase model)
         {
             if (teamId == Guid.Empty)
             {
@@ -840,123 +914,53 @@ namespace IISHF.Core.Controllers.ApiControllers
             }
 
             SetValueIfExists(tournamentTeam, "lastTeamInformationReminderSent", model.LastChaseTime);
-
             _contentService.SaveAndPublish(tournamentTeam);
+
+            // Dual-write to SQL
+            var yearNode = _contentQuery.Content(tournamentTeam.ParentId);
+            if (yearNode != null)
+                await _tournamentData.UpdateLastReminderSentAsync(yearNode.Key, teamId, model.LastChaseTime);
 
             return Ok();
         }
 
         [HttpGet("events/team-information-submission-status")]
-        public IActionResult CurrentYearTeamInformationSubmissionStatus()
+        public async Task<IActionResult> CurrentYearTeamInformationSubmissionStatus()
         {
-            var currentYear = DateTime.Now.Year.ToString();
-            var today = DateTime.Today;
+            var currentYear = DateTime.Now.Year;
 
-            // IMPORTANT: keep your known-working approach
-            var tournamentsRoot = _contentQuery.ContentAtRoot()
-                .DescendantsOrSelfOfType("Tournaments")
-                .FirstOrDefault();
+            // Single SQL query replaces N+1 Umbraco tree traversal
+            var rows = await _tournamentData.GetCurrentYearSubmissionStatusAsync(currentYear);
 
-            if (tournamentsRoot == null)
-                return Ok(Array.Empty<TeamInformationSubmissionStatus>());
-
-            // These two containers exist under Tournaments in your setup (based on earlier code)
-            var titleEventContainers = tournamentsRoot.Children()
-                .Where(x =>
-                    x.ContentType.Alias.Equals("europeanCups", StringComparison.OrdinalIgnoreCase) ||
-                    x.ContentType.Alias.Equals("championships", StringComparison.OrdinalIgnoreCase))
+            var result = rows
+                .GroupBy(r => r.TournamentKey)
+                .Select(g =>
+                {
+                    var first = g.First();
+                    return new TeamInformationSubmissionStatus
+                    {
+                        TournamentKey  = first.TournamentKey,
+                        TournamentId   = 0, // not needed when reading from SQL
+                        EventName      = first.TournamentName,
+                        SanctionNumber = first.SanctionNumber ?? string.Empty,
+                        EventStartDate = first.EventStartDate,
+                        DueDate        = first.DueDate ?? (first.EventStartDate?.AddDays(-56) ?? DateTime.MinValue),
+                        SubmissionInfo = g.Select(r => new TeamSubmissionInfo
+                        {
+                            Id                              = r.TeamKey,
+                            TeamName                        = r.TeamName,
+                            Nma                             = r.NmaName ?? "NMA not linked to team",
+                            NmaEmail                        = r.NmaEmail ?? "NMA not assigned to team",
+                            TeamContact                     = r.TeamContactName ?? "Contact name not assigned to team",
+                            TeamEmail                       = r.TeamContactEmail ?? "Contact email not assigned to team",
+                            teamInformationSubmissionDate   = r.TeamInfoSubmissionDate,
+                            lastTeamInformationReminderSent = r.LastReminderSent
+                        }).ToList()
+                    };
+                })
                 .ToList();
 
-            const string nmaAlias = "nationalMemberAssociation";
-
-            // Find NMA node
-            var nma = _contentQuery.ContentAtRoot()
-                .DescendantsOrSelfOfType(nmaAlias);
-
-            var result = titleEventContainers
-                .SelectMany(container => container.Children())
-                .SelectMany<IPublishedContent, TeamInformationSubmissionStatus>(tournament =>
-                {
-                    // under tournament: the year nodes, with alias "event" in your previous logic
-                    var eventYearNode = tournament.Children()
-                        .FirstOrDefault(y =>
-                            y.Name == currentYear &&
-                            y.ContentType.Alias.Equals("event", StringComparison.OrdinalIgnoreCase));
-
-                    if (eventYearNode == null)
-                        return Enumerable.Empty<TeamInformationSubmissionStatus>();
-
-                    // determine completed (exclude)
-                    var eventEndDate = eventYearNode.Value<DateTime?>("eventEndDate");
-                    if (eventEndDate.HasValue && eventEndDate.Value.Date < today)
-                        return Enumerable.Empty<TeamInformationSubmissionStatus>();
-
-                    var sanctionNumber = eventYearNode.Value<string>("sanctionNumber") ?? "";
-                    var eventStartDate = eventYearNode.Value<DateTime?>("eventStartDate");
-
-                    // teams under event year node
-                    var submissionInfo = eventYearNode.Children()
-                        .Where(x => x.ContentType.Alias.Equals("team", StringComparison.OrdinalIgnoreCase))
-                        .Select(team =>
-                        {
-                            var linkedTeam = _contentQuery.Content(team.Value<string>("nMATeamKey"));
-                            var contactEmail =
-                                linkedTeam == null ||
-                                string.IsNullOrWhiteSpace(linkedTeam.Value<string>("teamContactEmail"))
-                                    ? "Contact email not assigned to team"
-                                    : linkedTeam.Value<string>("teamContactEmail");
-                            var contatName =
-                                linkedTeam == null ||
-                                string.IsNullOrWhiteSpace(linkedTeam.Value<string>("teamContactName"))
-                                    ? "Contact name not assigned to team"
-                                    : linkedTeam.Value<string>("teamContactName");
-
-                            var submissionDate = team.Value<DateTime?>("teamInformationSubmissionDate");
-                            var reminderDate = team.Value<DateTime?>("lastTeamInformationReminderSent");
-                            var nmaKey = team.Value<Guid>("nmaKey");
-                            var teamNma = nma.ToList().FirstOrDefault(x => x.Key == nmaKey);
-                            var nmaEmail = teamNma == null || string.IsNullOrWhiteSpace(teamNma.Value<string>("email"))
-                                ? "NMA not assigned to team"
-                                : teamNma.Value<string>("email");
-
-                            var nationalMemberAssication = _contentQuery.Content(nmaKey);
-
-                            if (nationalMemberAssication != null)
-                            {
-
-                            }
-
-                            return new TeamSubmissionInfo()
-                            {
-                                Id = team.Key,
-                                TeamName = team.Name,
-                                teamInformationSubmissionDate =
-                                    submissionDate == DateTime.MinValue ? null : submissionDate,
-                                lastTeamInformationReminderSent =
-                                    reminderDate == DateTime.MinValue ? null : reminderDate,
-                                NmaEmail = nmaEmail,
-                                TeamEmail = contactEmail,
-                                TeamContact = contatName,
-                                Nma = nationalMemberAssication?.Name ?? "NMA not linked to team",
-                            };
-                        });
-
-                    return new[]
-                    {
-                new TeamInformationSubmissionStatus()
-                {
-                    SubmissionInfo = submissionInfo.ToList(),
-                    TournamentId = eventYearNode.Id,
-                    TournamentKey = eventYearNode.Key,
-                    SanctionNumber = sanctionNumber,
-                    EventStartDate = eventStartDate,
-                    EventName = tournament.Name,
-                    DueDate = eventStartDate.Value.AddDays(-56),
-                }
-                    };
-                });
-
-            return Ok(result.ToList());
+            return Ok(result);
         }
 
         // -----------------------------

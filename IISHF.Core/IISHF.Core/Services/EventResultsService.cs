@@ -72,94 +72,84 @@ namespace IISHF.Core.Services
 
         public async Task UpdatePlayerStatistics(UpdatePlayerStatistics model, IPublishedContent tournament)
         {
-            // Creating a list to store the updated members
             var rosteredMembersToUpdate = new List<IContent>();
 
-            // Wrap the entire operation in a transaction scope
             foreach (var player in model.PlayerStatistics)
             {
-                // Find the team
                 var selectedTeam = tournament.Children.FirstOrDefault(x =>
                     x.Name == player.TeamName.Trim() && x.ContentType.Alias == "team");
-                if (selectedTeam == null)
-                {
-                    continue;
-                }
+                if (selectedTeam == null) continue;
 
-                // Find the roster member
                 var rosterMember = selectedTeam.Children()
                     .FirstOrDefault(x => x.Value<string>("licenseNumber") == player.License);
+                if (rosterMember == null) continue;
 
-                if (rosterMember == null)
-                {
-                    continue;
-                }
-
-                // Get the roster member content by Id within the transaction scope
                 var rosteredMember = _contentService.GetById(rosterMember.Id);
                 if (rosteredMember != null)
                 {
-                    // Update values
                     rosteredMember.SetValue("goals", player.Goals);
                     rosteredMember.SetValue("assists", player.Assists);
                     rosteredMember.SetValue("penalties", player.Penalties);
                     rosteredMember.SetValue("gamesPlayed", player.GamesPlayed);
                     rosteredMembersToUpdate.Add(rosteredMember);
-                    _contentService.SaveAndPublish(rosteredMember);
                 }
             }
+
+            foreach (var member in rosteredMembersToUpdate)
+                _contentService.SaveAndPublish(member);
         }
 
         public void UpdateGroupRanking(Rankings model, IPublishedContent tournament)
         {
+            var teamsToUpdate = new List<IContent>();
+
             foreach (var team in model.Ranking)
             {
                 var selectedTeam = tournament.Children.FirstOrDefault(x => x.Name == team.TeamName && x.ContentType.Alias == "team");
-                if (selectedTeam == null)
-                {
-                    continue;
-                }
+                if (selectedTeam == null) continue;
 
                 var teamToUpdate = _contentService.GetById(selectedTeam.Id);
+                if (teamToUpdate == null) continue;
 
-                teamToUpdate?.SetValue("games", team.Games);
-                teamToUpdate?.SetValue("groupPlacement", team.Place);
-                teamToUpdate?.SetValue("wins", team.Won);
-                teamToUpdate?.SetValue("tie", team.Tied);
-                teamToUpdate?.SetValue("losses", team.Lost);
-                teamToUpdate?.SetValue("goalsFor", team.GoalsFor);
-                teamToUpdate?.SetValue("goalsAgainst", team.GoalsAgainst);
-                teamToUpdate?.SetValue("difference", team.Diff);
+                teamToUpdate.SetValue("games", team.Games);
+                teamToUpdate.SetValue("groupPlacement", team.Place);
+                teamToUpdate.SetValue("wins", team.Won);
+                teamToUpdate.SetValue("tie", team.Tied);
+                teamToUpdate.SetValue("losses", team.Lost);
+                teamToUpdate.SetValue("goalsFor", team.GoalsFor);
+                teamToUpdate.SetValue("goalsAgainst", team.GoalsAgainst);
+                teamToUpdate.SetValue("difference", team.Diff);
 
                 if (team.TieWeight != null)
-                {
-                    teamToUpdate?.SetValue("tiedWeight", team.TieWeight);
-                }
+                    teamToUpdate.SetValue("tiedWeight", team.TieWeight);
 
-                teamToUpdate?.SetValue("points", team.Points);
-                // check failed to aquire lock 
-                _contentService.SaveAndPublish(teamToUpdate);
+                teamToUpdate.SetValue("points", team.Points);
+                teamsToUpdate.Add(teamToUpdate);
             }
+
+            foreach (var team in teamsToUpdate)
+                _contentService.SaveAndPublish(team);
         }
 
         public void UpdateFinalPlacement(TeamPlacements model, IPublishedContent tournament)
         {
+            var teamsToUpdate = new List<IContent>();
+
             foreach (var placement in model.Placements)
             {
-                // look at using item from tournament service
                 var selectedTeam = tournament.Children.FirstOrDefault(x =>
                     x.Name == placement.TeamName && x.ContentType.Alias == "team");
-                if (selectedTeam == null)
-                {
-                    continue;
-                }
+                if (selectedTeam == null) continue;
 
                 var teamToUpdate = _contentService.GetById(selectedTeam.Id);
+                if (teamToUpdate == null) continue;
 
-                teamToUpdate?.SetValue("finalRanking", placement.Placement);
-                _contentService.SaveAndPublish(teamToUpdate);
+                teamToUpdate.SetValue("finalRanking", placement.Placement);
+                teamsToUpdate.Add(teamToUpdate);
             }
 
+            foreach (var team in teamsToUpdate)
+                _contentService.SaveAndPublish(team);
         }
     }
 }

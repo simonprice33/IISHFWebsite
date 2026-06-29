@@ -100,6 +100,12 @@
 /* Media query for mobile view */
 @media screen and (max-width: 992px) {
 
+    .game-header-badge {
+        display: block;
+        width: 100%;
+        white-space: normal;
+    }
+
     .team {
         height: 60px;
         display: flex;

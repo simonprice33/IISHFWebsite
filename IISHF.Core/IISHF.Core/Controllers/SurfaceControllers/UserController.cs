@@ -70,17 +70,21 @@ namespace IISHF.Core.Controllers.SurfaceControllers
         [HttpPost]
         public async Task<IActionResult> HandlePasswordResetRequest(ForgotPasswordResetRequestModel model)
         {
-            TempData["Status"] = "OK";
+            if (!ModelState.IsValid)
+            {
+                return CurrentUmbracoPage();
+            }
 
-            if (string.IsNullOrWhiteSpace(model.EmailAddress))
+            var member = Services.MemberService.GetByUsername(model.EmailAddress);
+
+            // Don't reveal whether the email exists — just show success either way
+            if (member == null)
             {
                 TempData["Status"] = "OK";
                 return CurrentUmbracoPage();
             }
 
             var token = Guid.NewGuid();
-
-            var member = Services.MemberService.GetByUsername(model.EmailAddress);
 
             var template = _iishfMediaService.GetMediaTemplate("PasswordReset");
             var templateUri = _iishfMediaService.GetTemplateUrl(template);
@@ -104,6 +108,11 @@ namespace IISHF.Core.Controllers.SurfaceControllers
         [HttpPost]
         public async Task<IActionResult> HandlePasswordResetAction(PasswordResetRequestModel model)
         {
+            if (!ModelState.IsValid)
+            {
+                return CurrentUmbracoPage();
+            }
+
             var queryToken = _httpContextAccessor.HttpContext.Request.Query["token"].ToString();
             var member = Services.MemberService.GetMembersByPropertyValue("resetToken", queryToken).FirstOrDefault();
             if (member == null)

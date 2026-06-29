@@ -13,6 +13,7 @@
 
         public static string GetIcon(string fileUrl)
         {
+            if (string.IsNullOrEmpty(fileUrl)) return string.Empty;
             string fileExtension = fileUrl.Split('.').Last().ToLower();
             return ExtensionIconMap.TryGetValue(fileExtension, out string icon) ? icon : string.Empty;
         }

@@ -143,23 +143,3 @@ footer {
     width: 14rem;
     margin-right: 10px;  /* Adjust spacing between cards as needed */
 }
-
-/* Approvals responsive layout – table at 1750px+, cards below */
-.approvals-table-wrapper {
-    display: none;
-    overflow-x: auto;
-}
-
-.approvals-cards-wrapper {
-    display: block;
-}
-
-@media (min-width: 1750px) {
-    .approvals-table-wrapper {
-        display: block;
-    }
-
-    .approvals-cards-wrapper {
-        display: none;
-    }
-}

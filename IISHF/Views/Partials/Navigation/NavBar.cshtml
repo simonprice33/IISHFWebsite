@@ -9,6 +9,9 @@
     var modelContent = Umbraco.ContentAtRoot().ToList();
     var homePage = modelContent
         .FirstOrDefault(x => x.Name == "Home");
+
+    var loggedInUser = User;
+    var b = true;
 }
 
 <nav class="navbar navbar-expand-lg navbar-dark bg-black-opacity">
@@ -121,7 +124,9 @@
                     {
                         <li class="nav-item dropdown">
                             <a class="nav-link dropdown-toggle" href="#" id="navbarDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                                <i class="fa-duotone fa-circle-user"></i>
+                                <span class="d-none d-lg-inline small">Logged in as @User.Identity?.Name</span>
+
+                                <i class="fa-duotone fa-circle-user me-1"></i>
                             </a>
                             <ul class="dropdown-menu" aria-labelledby="navbarDropdown">
                                 <li><a class="dropdown-item" href="/my-account">My Account</a></li>

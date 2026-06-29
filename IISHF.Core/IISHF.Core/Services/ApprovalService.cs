@@ -39,16 +39,13 @@ namespace IISHF.Core.Services
 
         public async Task<bool> IsApprover()
         {
-            // First Pass is user NMA Approver?
             var loggedInMember = await _memberManager.GetCurrentMemberAsync();
 
-            var nmaApprover = _memberService.GetMembersByPropertyValue("nMAITCApprover", true)
-                .FirstOrDefault(x => x.Email == loggedInMember.Email);
+            // Single query — was previously running the same GetMembersByPropertyValue twice
+            var isApprover = _memberService.GetMembersByPropertyValue("nMAITCApprover", true)
+                .Any(x => x.Email == loggedInMember.Email);
 
-            var iishfApprover = _memberService.GetMembersByPropertyValue("nMAITCApprover", true)
-                .FirstOrDefault(x => x.Email == loggedInMember.Email);
-
-            return nmaApprover != null || iishfApprover != null;
+            return isApprover;
         }
 
 

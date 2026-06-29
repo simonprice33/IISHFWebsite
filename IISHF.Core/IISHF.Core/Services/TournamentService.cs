@@ -5,6 +5,7 @@ using IISHF.Core.Models;
 using IISHF.Core.Models.ServiceBusMessage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NPoco;
 using System.Runtime;
@@ -44,6 +45,9 @@ namespace IISHF.Core.Services
         private readonly MediaFileManager _mediaFileManager;
         private readonly MediaUrlGeneratorCollection _mediaUrlGeneratorCollection;
         private readonly ILogger<TournamentService> _logger;
+        private readonly IEventDataService _eventDataService;
+        private readonly bool _useCustomTables;
+        private readonly bool _resolveGroupPositions;
 
         public TournamentService(
             IPublishedContentQuery contentQuery,
@@ -60,10 +64,11 @@ namespace IISHF.Core.Services
             IContentTypeBaseServiceProvider contentTypeBaseServiceProvider,
             IEmailService emailService,
             IISHF.Core.Interfaces.IMediaService iishfMediaService,
-
             MediaFileManager mediaFileManager,
             MediaUrlGeneratorCollection mediaUrlGeneratorCollection,
-            ILogger<TournamentService> logger)
+            ILogger<TournamentService> logger,
+            IEventDataService eventDataService,
+            IConfiguration configuration)
         {
             _contentQuery = contentQuery;
             _contentService = contentService;
@@ -82,6 +87,9 @@ namespace IISHF.Core.Services
             _mediaFileManager = mediaFileManager;
             _mediaUrlGeneratorCollection = mediaUrlGeneratorCollection;
             _logger = logger;
+            _eventDataService = eventDataService;
+            _useCustomTables = configuration.GetValue<bool>("EventDataStore:UseCustomTables");
+            _resolveGroupPositions = configuration.GetValue<bool>("EventDataStore:ResolveGroupPositions");
         }
 
         public int? CreateEvent(TournamentModel model)
@@ -145,10 +153,18 @@ namespace IISHF.Core.Services
                 .FirstOrDefault(x => x.Name == "Tournaments")!.Children()?
                 .FirstOrDefault(x => x.Name.ToLower().Contains(isChampionships ? "championships" : "cup"))!.Children();
 
-            return tournaments == null || !tournaments.Any()
+            var result = tournaments == null || !tournaments.Any()
                 ? null
-                : tournaments.FirstOrDefault(x => x.Value<string>("EventShotCode") == titleEvent).Children()
+                : tournaments.FirstOrDefault(x => x.Value<string>("EventShotCode") == titleEvent)?.Children()
                     .FirstOrDefault(x => x.Name == eventYear) ?? null;
+
+            // Fall back to a full search so None Title Events are found regardless of isChampionships
+            return result ?? _contentQuery.ContentAtRoot()
+                .DescendantsOrSelfOfType("event")
+                .FirstOrDefault(x =>
+                    x.Name == eventYear &&
+                    x.Parent != null &&
+                    x.Parent.Value<string>("EventShotCode") == titleEvent);
         }
 
         public IPublishedContent? GetTournamentTeamByName(string teamName, IPublishedContent tournament)
@@ -169,28 +185,32 @@ namespace IISHF.Core.Services
             return team;
         }
 
-        public async Task UpdateGameWithResults(UpdateTeamScores model, IPublishedContent tournament)
+        public Task UpdateGameWithResults(UpdateTeamScores model, IPublishedContent tournament)
         {
-            await Task.Run(async () =>
+            var gamesToUpdate = new List<IContent>();
+
+            foreach (var finalScore in model.Scores)
             {
-                foreach (var finalScore in model.Scores)
+                var game = tournament.Children.FirstOrDefault(x => x.Name == finalScore.GameNumber.ToString() && x.ContentType.Alias == "game");
+                if (game == null)
                 {
-                    var game = tournament.Children.FirstOrDefault(x => x.Name == finalScore.GameNumber.ToString() && x.ContentType.Alias == "game");
-                    if (game == null)
-                    {
-                        var exception = new NullReferenceException($"Game number {finalScore.GameNumber} not found");
-                        _logger.LogError(exception, "Unable to find game number {gameId}", finalScore.GameNumber);
-                        throw exception;
-                    }
-
-                    var gameToUpdate = _contentService.GetById(game.Id);
-
-                    gameToUpdate?.SetValue("homeScore", finalScore.HomeScore);
-                    gameToUpdate?.SetValue("awayScore", finalScore.AwayScore);
-                    _contentService.SaveAndPublish(gameToUpdate);
+                    var exception = new NullReferenceException($"Game number {finalScore.GameNumber} not found");
+                    _logger.LogError(exception, "Unable to find game number {gameId}", finalScore.GameNumber);
+                    throw exception;
                 }
 
-            });
+                var gameToUpdate = _contentService.GetById(game.Id);
+                if (gameToUpdate == null) continue;
+
+                gameToUpdate.SetValue("homeScore", finalScore.HomeScore);
+                gameToUpdate.SetValue("awayScore", finalScore.AwayScore);
+                gamesToUpdate.Add(gameToUpdate);
+            }
+
+            foreach (var game in gamesToUpdate)
+                _contentService.SaveAndPublish(game);
+
+            return Task.CompletedTask;
         }
 
         public async Task<IContent>? AddGameSheetToGame(IFormFile file, string name, IPublishedContent game)
@@ -255,47 +275,46 @@ namespace IISHF.Core.Services
             return Task.CompletedTask;
         }
 
-        public async Task UpdateEventGame(CreateScheduleGames model, IPublishedContent tournament)
+        public Task UpdateEventGame(CreateScheduleGames model, IPublishedContent tournament)
         {
-            await Task.Run(async () =>
+            var gamesToUpdate = new List<IContent>();
+
+            foreach (var scheduledGame in model.Games)
             {
-                foreach (var scheduledGame in model.Games)
+                var publishedGame = tournament.Children.FirstOrDefault(x => x.Name == scheduledGame.GameNumber.ToString() && x.ContentType.Alias == "game");
+                if (publishedGame == null) continue;
+
+                var game = _contentService.GetById(publishedGame.Id);
+                if (game == null) continue;
+
+                var canUpdate = false;
+
+                if (game.GetValue<string>("remarks") != scheduledGame.Remarks)
                 {
-                    var canUpdate = false;
-                    var publishedGame = tournament.Children.FirstOrDefault(x => x.Name == scheduledGame.GameNumber.ToString() && x.ContentType.Alias == "game");
-
-                    var game = _contentService.GetById(publishedGame.Id);
-
-                    var currentHomeTeam = game.GetValue<string>("homeTeam");
-                    var currentAwayTeamTeam = game.GetValue<string>("awayTeam");
-                    var remarks = game.GetValue<string>("remarks");
-
-                    if (remarks != scheduledGame.Remarks)
-                    {
-                        game?.SetValue("remarks", scheduledGame.Remarks);
-                        canUpdate = true;
-                    }
-
-                    if (currentHomeTeam != scheduledGame.HomeTeam)
-                    {
-                        game?.SetValue("homeTeam", scheduledGame.HomeTeam);
-                        canUpdate = true;
-                    }
-
-
-                    if (currentAwayTeamTeam != scheduledGame.AwayTeam)
-                    {
-                        game?.SetValue("awayTeam", scheduledGame.AwayTeam);
-                        canUpdate = true;
-                    }
-
-                    if (canUpdate)
-                    {
-                        _contentService.SaveAndPublish(game);
-
-                    }
+                    game.SetValue("remarks", scheduledGame.Remarks);
+                    canUpdate = true;
                 }
-            });
+
+                if (game.GetValue<string>("homeTeam") != scheduledGame.HomeTeam)
+                {
+                    game.SetValue("homeTeam", scheduledGame.HomeTeam);
+                    canUpdate = true;
+                }
+
+                if (game.GetValue<string>("awayTeam") != scheduledGame.AwayTeam)
+                {
+                    game.SetValue("awayTeam", scheduledGame.AwayTeam);
+                    canUpdate = true;
+                }
+
+                if (canUpdate)
+                    gamesToUpdate.Add(game);
+            }
+
+            foreach (var game in gamesToUpdate)
+                _contentService.SaveAndPublish(game);
+
+            return Task.CompletedTask;
         }
 
         public IContent CreateEventTeam(Team model, IPublishedContent tournament)
@@ -387,52 +406,52 @@ namespace IISHF.Core.Services
             _contentService.SaveAndPublish(tournamentTeam);
         }
 
-        public async Task UnsubmitItc(IPublishedContent team)
+        public Task UnsubmitItc(IPublishedContent team)
         {
-            await Task.Run(async () =>
-            {
-                var tournamentTeam = _contentService.GetById(team.Id);
-                if (tournamentTeam == null)
-                {
-                    return;
-                }
+            var tournamentTeam = _contentService.GetById(team.Id);
+            if (tournamentTeam == null) return Task.CompletedTask;
 
-                tournamentTeam.SetValue("iTCSubmissionDate", null);
-                tournamentTeam.SetValue("iTCSubmitted", false);
-                tournamentTeam.SetValue("iTCSubmittedBy", null);
-                _contentService.SaveAndPublish(tournamentTeam);
+            tournamentTeam.SetValue("iTCSubmissionDate", null);
+            tournamentTeam.SetValue("iTCSubmitted", false);
+            tournamentTeam.SetValue("iTCSubmittedBy", null);
+            _contentService.SaveAndPublish(tournamentTeam);
 
-            });
+            return Task.CompletedTask;
         }
 
-        public async Task CopyItc(IPublishedContent team, bool rejected = false)
+        public Task CopyItc(IPublishedContent team, bool rejected = false)
         {
-            await Task.Run(async () =>
-            {
-                var lable = rejected ? "rejected" : "revision";
-                var tournamentTeam = _contentService.GetById(team.Id);
-                var newContent = _contentService.Copy(tournamentTeam, tournamentTeam.ParentId, true, true);
-                newContent.Name = $"{team.Name} - {lable}  - {DateTime.Now.ToString("yyyyMMdd-HHmmss")}";
-                _contentService.Save(newContent);
-            });
+            var label = rejected ? "rejected" : "revision";
+            var tournamentTeam = _contentService.GetById(team.Id);
+            if (tournamentTeam == null) return Task.CompletedTask;
+
+            var newContent = _contentService.Copy(tournamentTeam, tournamentTeam.ParentId, true, true);
+            newContent.Name = $"{team.Name} - {label} - {DateTime.Now:yyyyMMdd-HHmmss}";
+            _contentService.Save(newContent);
+
+            return Task.CompletedTask;
         }
 
-        public async Task SetNmaCheckValue(IEnumerable<RosterApproval> rosterMembers, bool isNma)
+        public Task SetNmaCheckValue(IEnumerable<RosterApproval> rosterMembers, bool isNma)
         {
-            await Task.Run(async () =>
+            var propertyName = isNma ? "nmaCheck" : "iishfCheck";
+            var contentToSave = new List<IContent>();
+
+            foreach (var rosterMember in rosterMembers)
             {
+                var rosterMemberContent = _contentService.GetById(rosterMember.Id);
+                if (rosterMemberContent == null) continue;
 
-                var propertyName = isNma ? "nmaCheck" : "iishfCheck";
-                foreach (var rosterMember in rosterMembers)
-                {
+                rosterMemberContent.SetValue(propertyName, rosterMember.Approved);
+                rosterMemberContent.SetValue("comments", rosterMember.Comments);
+                contentToSave.Add(rosterMemberContent);
+            }
 
+            // SaveAndPublish per roster member — Umbraco 12 has no batch publish overload
+            foreach (var content in contentToSave)
+                _contentService.SaveAndPublish(content);
 
-                    var rosterMemberContent = _contentService.GetById(rosterMember.Id);
-                    rosterMemberContent.SetValue(propertyName, rosterMember.Approved);
-                    rosterMemberContent.SetValue("comments", rosterMember.Comments);
-                    _contentService.SaveAndPublish(rosterMemberContent);
-                }
-            });
+            return Task.CompletedTask;
         }
 
         public async Task SetTeamItcNmaApprovalDate(IPublishedContent team)
@@ -861,30 +880,23 @@ namespace IISHF.Core.Services
             });
         }
 
-        public async Task SetItcRejectionReason(IPublishedContent team)
+        public Task SetItcRejectionReason(IPublishedContent team)
         {
-            await Task.Run(async () =>
-            {
-                var updatedTeam = GetById(team.Id);
+            var rosterMembers = team.Children()
+                .Where(x => x.ContentType.Alias == "roster" && !string.IsNullOrWhiteSpace(x.Value<string>("comments")))
+                .ToList();
 
-                var rosterMembers = team.Children().Where(x => x.ContentType.Alias == "roster").Where(x => !string.IsNullOrWhiteSpace(x.Value<string>("comments"))).ToList();
+            var comments = rosterMembers
+                .Select(x => $"<li>{x.Value<string>("playerName")} - {x.Value<string>("comments")}</li>");
 
-                var comments = new List<string>();
+            var teamContent = _contentService.GetById(team.Id);
+            if (teamContent == null) return Task.CompletedTask;
 
-                var commentsStart = "<ul>";
-                var commentsEnd = "<ul>";
+            // Fixed: was incorrectly using "<ul>" for both open and close tags
+            teamContent.SetValue("iTCRejectionReason", $"<ul>{string.Join(Environment.NewLine, comments)}</ul>");
+            _contentService.SaveAndPublish(teamContent);
 
-                foreach (var rosterMember in rosterMembers)
-                {
-
-                    comments.Add($"<li>{rosterMember.Value<string>("playerName")} - {rosterMember.Value<string>("comments")}</li>");
-                }
-
-                var teamContent = _contentService.GetById(team.Id);
-                teamContent.SetValue("iTCRejectionReason", $"{commentsStart}{string.Join(Environment.NewLine, comments)}{commentsEnd}");
-                _contentService.SaveAndPublish(teamContent);
-
-            });
+            return Task.CompletedTask;
         }
 
         public byte[] GenerateItcAsPdfFile(byte[] itBytes)
@@ -905,28 +917,25 @@ namespace IISHF.Core.Services
             }
         }
 
-        public async Task ResetNmaApproval(IPublishedContent team)
+        public Task ResetNmaApproval(IPublishedContent team)
         {
-            await Task.Run(async () =>
-            {
-                await CopyItc(team, true);
+            // CopyItc must complete before we reset the team — previously this was
+            // wrapped in nested Task.Run calls which caused a race condition where
+            // the reset could run before the copy finished.
+            CopyItc(team, true);
 
-                var tournamentTeam = _contentService.GetById(team.Id);
-                if (tournamentTeam == null)
-                {
-                    return;
-                }
+            var tournamentTeam = _contentService.GetById(team.Id);
+            if (tournamentTeam == null) return Task.CompletedTask;
 
-                tournamentTeam.SetValue("iTCSubmissionDate", null);
-                tournamentTeam.SetValue("iTCSubmitted", false);
-                tournamentTeam.SetValue("iTCSubmittedBy", null);
+            tournamentTeam.SetValue("iTCSubmissionDate", null);
+            tournamentTeam.SetValue("iTCSubmitted", false);
+            tournamentTeam.SetValue("iTCSubmittedBy", null);
+            tournamentTeam.SetValue("nMAApprovedDate", null);
+            tournamentTeam.SetValue("iTCNMAApprover", null);
+            tournamentTeam.SetValue("iTCApproved", false);
+            _contentService.SaveAndPublish(tournamentTeam);
 
-                tournamentTeam.SetValue("nMAApprovedDate", null);
-                tournamentTeam.SetValue("iTCNMAApprover", null);
-
-                tournamentTeam.SetValue("iTCApproved", false);
-                _contentService.SaveAndPublish(tournamentTeam);
-            });
+            return Task.CompletedTask;
         }
 
         public IPublishedContent GetById(int id)
@@ -999,10 +1008,108 @@ namespace IISHF.Core.Services
 
         public async Task<ScheduleAndResultsViewModel> GetScheduleAndResults(int year, string titleEvent, int limit, int offset, bool todayOnly = false)
         {
+            var model = new ScheduleAndResultsViewModel();
+
+            if (_useCustomTables)
+            {
+                var tournament = _contentQuery.ContentAtRoot()
+                    .DescendantsOrSelfOfType("event")
+                    .FirstOrDefault(x =>
+                        x.Name == year.ToString() &&
+                        x.Parent != null &&
+                        x.Parent.Value<string>("EventShotCode") == titleEvent);
+
+                if (tournament == null)
+                    return model;
+
+                // Team logos stay in Umbraco; game sheets are Umbraco media too
+                var teamLogoLookup = tournament.Children()
+                    .Where(x => x.ContentType.Alias == "team")
+                    .ToDictionary(
+                        t => t.Name ?? string.Empty,
+                        t => t.Value<IPublishedContent>("image")?.Url() ?? string.Empty,
+                        StringComparer.OrdinalIgnoreCase);
+
+                // Game sheets are stored on Umbraco game nodes — look them up by game number
+                var gameNodes = GetContent("game");
+                var gameSheetLookup = FilterData(year, titleEvent, gameNodes)
+                    .ToDictionary(
+                        g => g.Value<int>("gameNumber"),
+                        g => g.Value<IPublishedContent>("gameSheet")?.Url() ?? string.Empty);
+
+                string ResolveLogoUrl(string? teamName)
+                {
+                    if (string.IsNullOrEmpty(teamName)) return string.Empty;
+                    if (teamLogoLookup.TryGetValue(teamName, out var url)) return url;
+                    var fallback = teamLogoLookup.FirstOrDefault(kv =>
+                        kv.Key.Contains(teamName, StringComparison.OrdinalIgnoreCase) ||
+                        teamName.Contains(kv.Key, StringComparison.OrdinalIgnoreCase));
+                    return fallback.Value ?? string.Empty;
+                }
+
+                // Build position lookup — only used when ResolveGroupPositions is true
+                var umbracoGroupLookup = teamLogoLookup.Keys
+                    .Select(n => tournament.Children()
+                        .FirstOrDefault(x => x.ContentType.Alias == "team" &&
+                            string.Equals(x.Name, n, StringComparison.OrdinalIgnoreCase)))
+                    .Where(t => t != null)
+                    .ToDictionary(
+                        t => t!.Name ?? string.Empty,
+                        t => t!.Value<string>("group") ?? string.Empty,
+                        StringComparer.OrdinalIgnoreCase);
+
+                var groupRankings = _resolveGroupPositions
+                    ? (await _eventDataService.GetGroupRankingsAsync(tournament.Key)).ToList()
+                    : new List<IISHF.Core.Infrastructure.Database.Models.GroupRankingRow>();
+
+                var positionLookup = groupRankings
+                    .Where(r => r.GroupPlacement.HasValue && r.GroupPlacement > 0)
+                    .Select(r =>
+                    {
+                        var groupName = r.GroupName;
+                        if (string.IsNullOrEmpty(groupName) && !string.IsNullOrEmpty(r.TeamName))
+                            umbracoGroupLookup.TryGetValue(r.TeamName, out groupName);
+                        return (r.GroupPlacement!.Value, GroupName: groupName, r.TeamName);
+                    })
+                    .Where(r => !string.IsNullOrEmpty(r.GroupName))
+                    .GroupBy(r => $"{ToOrdinal(r.Value)} Group {r.GroupName}", StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().TeamName ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+
+                string ResolveTeamName(string? name)
+                {
+                    if (string.IsNullOrEmpty(name)) return string.Empty;
+                    if (!_resolveGroupPositions) return name;
+                    if (!positionLookup.TryGetValue(name.Trim(), out var resolved)) return name;
+                    return resolved;
+                }
+
+                var games = await _eventDataService.GetGameResultsAsync(tournament.Key);
+
+                foreach (var game in games)
+                {
+                    var homeTeam = ResolveTeamName(game.HomeTeam);
+                    var awayTeam = ResolveTeamName(game.AwayTeam);
+                    model.ScheduleAndResults.Add(new ScheduleAndResults
+                    {
+                        HomeTeam        = homeTeam,
+                        AwayTeam        = awayTeam,
+                        HomeScore       = game.HomeScore?.ToString(),
+                        AwayScore       = game.AwayScore?.ToString(),
+                        GameNumber      = game.GameNumber,
+                        GameDateTime    = game.ScheduledAt ?? DateTime.MinValue,
+                        Group           = game.GroupName,
+                        Remarks         = game.Remarks,
+                        HomeTeamLogoUrl = ResolveLogoUrl(homeTeam),
+                        AwayTeamLogoUrl = ResolveLogoUrl(awayTeam),
+                        GameSheetUrl    = gameSheetLookup.TryGetValue(game.GameNumber, out var gs) ? gs : string.Empty,
+                    });
+                }
+            }
+            else
+            {
             var teams = GetContent("game");
             var schedule = FilterData(year, titleEvent, teams);
 
-            var model = new ScheduleAndResultsViewModel();
             foreach (var game in schedule)
             {
 
@@ -1022,11 +1129,6 @@ namespace IISHF.Core.Services
 
                     var remarks = game.Value<string>("remarks").Split("(").FirstOrDefault();
 
-                    //if (!string.IsNullOrWhiteSpace(gameSheet))
-                    //{
-                    //    gameSheet = $"https://www.iishf.com{gameSheet}";
-                    //}
-
                     model.ScheduleAndResults.Add(new ScheduleAndResults()
                     {
                         HomeTeam = game.Value<string>("homeTeam"),
@@ -1041,14 +1143,12 @@ namespace IISHF.Core.Services
                         AwayTeamLogoUrl = awayLogo,
                         GameSheetUrl = gameSheet
                     });
-
-
-
                 }
                 catch (Exception)
                 {
                     Console.WriteLine($"Game {game.Name} has data issues");
                 }
+            }
             }
 
             if (limit > 0)
@@ -1114,13 +1214,17 @@ namespace IISHF.Core.Services
 
                 var team = _contentService.GetById(eventTeam.Id);
                 if (team == null)
-                {
                     continue;
-                }
 
-                team.SetValue("Group", groupInfo.Group.ToString().ToUpper());
+                var groupValue = groupInfo.Group.ToString().ToUpper();
+                team.SetValue("Group", groupValue);
                 _contentService.SaveAndPublish(team);
+            }
 
+            if (_useCustomTables)
+            {
+                foreach (var groupInfo in model.TeamGroups)
+                    await _eventDataService.UpdateTeamGroupAsync(tournament.Key, tournament.Name, groupInfo.TeamName, groupInfo.Group.ToString().ToUpper());
             }
         }
 
@@ -1160,6 +1264,423 @@ namespace IISHF.Core.Services
                 .DescendantsOrSelfOfType(type)
                 .ToList();
             return teams;
+        }
+
+        public IPublishedContent? FindTournament(int year, string titleEvent)
+        {
+            return _contentQuery.ContentAtRoot()
+                .DescendantsOrSelfOfType("event")
+                .FirstOrDefault(x =>
+                    x.Name == year.ToString() &&
+                    x.Parent != null &&
+                    x.Parent.Value<string>("EventShotCode") == titleEvent);
+        }
+
+        private static string ToOrdinal(int n)
+        {
+            switch (n % 100)
+            {
+                case 11: case 12: case 13: return n + "th";
+            }
+            return (n % 10) switch
+            {
+                1 => n + "st",
+                2 => n + "nd",
+                3 => n + "rd",
+                _ => n + "th"
+            };
+        }
+
+        public async Task<GroupRankingsViewModel> GetGroupRankingsViewModel(int year, string titleEvent, string group)
+        {
+            if (_useCustomTables)
+            {
+                var tournament = FindTournament(year, titleEvent);
+                if (tournament == null) return new GroupRankingsViewModel();
+
+                var teamNodes = tournament.Children().Where(x => x.ContentType.Alias == "team").ToList();
+
+                var teamLogoLookup = teamNodes.ToDictionary(
+                    t => t.Name ?? string.Empty,
+                    t => t.Value<IPublishedContent>("image")?.Url() ?? string.Empty,
+                    StringComparer.OrdinalIgnoreCase);
+
+                var groupLookup = teamNodes.ToDictionary(
+                    t => t.Name ?? string.Empty,
+                    t => t.Value<string>("group") ?? string.Empty,
+                    StringComparer.OrdinalIgnoreCase);
+
+                string ResolveLogoUrl(string? teamName)
+                {
+                    if (string.IsNullOrEmpty(teamName)) return string.Empty;
+                    if (teamLogoLookup.TryGetValue(teamName, out var url)) return url;
+                    var fallback = teamLogoLookup.FirstOrDefault(kv =>
+                        kv.Key.Contains(teamName, StringComparison.OrdinalIgnoreCase) ||
+                        teamName.Contains(kv.Key, StringComparison.OrdinalIgnoreCase));
+                    return fallback.Value ?? string.Empty;
+                }
+
+                string ResolveGroup(string? teamName, string? sqlGroup)
+                {
+                    if (string.IsNullOrEmpty(teamName)) return sqlGroup ?? string.Empty;
+                    if (groupLookup.TryGetValue(teamName, out var grp) && !string.IsNullOrEmpty(grp)) return grp;
+                    var fallback = groupLookup.FirstOrDefault(kv =>
+                        !string.IsNullOrEmpty(kv.Value) &&
+                        (kv.Key.Contains(teamName, StringComparison.OrdinalIgnoreCase) ||
+                         teamName.Contains(kv.Key, StringComparison.OrdinalIgnoreCase)));
+                    return !string.IsNullOrEmpty(fallback.Value) ? fallback.Value : sqlGroup ?? string.Empty;
+                }
+
+                var rankings = (await _eventDataService.GetGroupRankingsAsync(tournament.Key)).ToList();
+                var games = (await _eventDataService.GetGameResultsAsync(tournament.Key)).ToList();
+
+                var gameGroupLookup = games
+                    .Where(g => !string.IsNullOrEmpty(g.GroupName))
+                    .SelectMany(g => new[]
+                    {
+                        (Team: g.HomeTeam, Group: g.GroupName),
+                        (Team: g.AwayTeam, Group: g.GroupName)
+                    })
+                    .Where(x => !string.IsNullOrEmpty(x.Team))
+                    .GroupBy(x => x.Team!, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().Group!, StringComparer.OrdinalIgnoreCase);
+
+                string ResolveGroupName(string? teamName, string? sqlGroup)
+                {
+                    if (!string.IsNullOrEmpty(sqlGroup)) return sqlGroup;
+                    if (!string.IsNullOrEmpty(teamName) && gameGroupLookup.TryGetValue(teamName, out var g)) return g;
+                    return string.Empty;
+                }
+
+                var teamPlacements = rankings
+                    .Select(x => new RankingViewModel
+                    {
+                        TeamName       = x.TeamName,
+                        Group          = ResolveGroup(x.TeamName, ResolveGroupName(x.TeamName, x.GroupName)),
+                        TeamLogoUrl    = ResolveLogoUrl(x.TeamName),
+                        Games          = x.Games,
+                        Wins           = x.Won,
+                        Losses         = x.Lost,
+                        Ties           = x.Tied,
+                        GoalsFor       = x.GoalsFor,
+                        GoalsAgainst   = x.GoalsAgainst,
+                        Differnce      = x.Difference,
+                        TieWeight      = x.TiedWeight ?? 0,
+                        Points         = x.Points,
+                        GroupPlacement = x.GroupPlacement ?? 0,
+                    })
+                    .Where(x => !string.IsNullOrWhiteSpace(x.Group))
+                    .ToList();
+
+                if (!string.IsNullOrWhiteSpace(group))
+                    teamPlacements = teamPlacements
+                        .Where(x => string.Equals(x.Group, group, StringComparison.CurrentCultureIgnoreCase))
+                        .ToList();
+
+                return new GroupRankingsViewModel { Rankings = teamPlacements };
+            }
+            else
+            {
+                var teams = _contentQuery.ContentAtRoot()
+                    .DescendantsOrSelfOfType("team")
+                    .Where(x =>
+                        x.Parent != null && x.Parent.Name == year.ToString() &&
+                        x.Parent.Parent != null && x.Parent.Parent.Value<string>("EventShotCode") == titleEvent)
+                    .ToList();
+
+                if (!teams.Any()) return new GroupRankingsViewModel();
+
+                var teamPlacements = teams
+                    .Where(x => !string.IsNullOrWhiteSpace(x.Value<string>("group")))
+                    .Select(x => new RankingViewModel
+                    {
+                        TeamName       = x.Value<string>("eventTeam"),
+                        Group          = x.Value<string>("group"),
+                        TeamLogoUrl    = x.Value<IPublishedContent>("image")?.Url() ?? string.Empty,
+                        Games          = x.Value<int>("games"),
+                        Wins           = x.Value<int>("wins"),
+                        Losses         = x.Value<int>("losses"),
+                        Ties           = x.Value<int>("tie"),
+                        GoalsFor       = x.Value<int>("goalsFor"),
+                        GoalsAgainst   = x.Value<int>("goalsAgainst"),
+                        Differnce      = x.Value<int>("difference"),
+                        TieWeight      = x.Value<decimal>("tieWeight"),
+                        Points         = x.Value<int>("points"),
+                        GroupPlacement = x.Value<int>("groupPlacement"),
+                    }).ToList();
+
+                if (!string.IsNullOrWhiteSpace(group))
+                    teamPlacements = teamPlacements
+                        .Where(x => string.Equals(x.Group, group, StringComparison.CurrentCultureIgnoreCase))
+                        .ToList();
+
+                return new GroupRankingsViewModel { Rankings = teamPlacements };
+            }
+        }
+
+        public async Task<FinalPlacementsViewModel> GetFinalPlacementsViewModel(int year, string titleEvent)
+        {
+            if (_useCustomTables)
+            {
+                var tournament = FindTournament(year, titleEvent);
+                if (tournament == null) return new FinalPlacementsViewModel();
+
+                var teamLogoLookup = tournament.Children()
+                    .Where(x => x.ContentType.Alias == "team")
+                    .ToDictionary(
+                        t => t.Name ?? string.Empty,
+                        t => t.Value<IPublishedContent>("image")?.Url() ?? string.Empty,
+                        StringComparer.OrdinalIgnoreCase);
+
+                string ResolveLogoUrl(string? teamName)
+                {
+                    if (string.IsNullOrEmpty(teamName)) return string.Empty;
+                    if (teamLogoLookup.TryGetValue(teamName, out var url)) return url;
+                    var fallback = teamLogoLookup.FirstOrDefault(kv =>
+                        kv.Key.Contains(teamName, StringComparison.OrdinalIgnoreCase) ||
+                        teamName.Contains(kv.Key, StringComparison.OrdinalIgnoreCase));
+                    return fallback.Value ?? string.Empty;
+                }
+
+                var placements = (await _eventDataService.GetFinalPlacementsAsync(tournament.Key)).ToList();
+
+                return new FinalPlacementsViewModel
+                {
+                    TeamPlacements = placements
+                        .Where(x => x.FinalRanking > 0)
+                        .Select(x => new TeamPlacement
+                        {
+                            Placement   = x.FinalRanking,
+                            Iso3        = x.Iso3,
+                            TeamName    = x.TeamName,
+                            TeamLogoUrl = ResolveLogoUrl(x.TeamName),
+                            EventYear   = year,
+                            TitleEvent  = titleEvent,
+                        })
+                        .OrderBy(x => x.Placement)
+                        .ToList()
+                };
+            }
+            else
+            {
+                var teams = _contentQuery.ContentAtRoot()
+                    .DescendantsOrSelfOfType("team")
+                    .Where(x =>
+                        x.Parent != null && x.Parent.Name == year.ToString() &&
+                        x.Parent.Parent != null && x.Parent.Parent.Value<string>("EventShotCode") == titleEvent)
+                    .ToList();
+
+                if (!teams.Any()) return new FinalPlacementsViewModel();
+
+                return new FinalPlacementsViewModel
+                {
+                    TeamPlacements = teams.Select(x => new TeamPlacement
+                    {
+                        Placement   = x.Value<int>("FinalRanking"),
+                        Iso3        = x.Value<string>("countryIso3"),
+                        TeamName    = x.Value<string>("eventTeam"),
+                        TeamLogoUrl = x.Value<IPublishedContent>("image")?.Url() ?? string.Empty,
+                        EventYear   = year,
+                        TitleEvent  = titleEvent
+                    }).ToList()
+                };
+            }
+        }
+
+        public async Task<PlayerStatisticsViewModel> GetPlayerStatisticsViewModel(int year, string titleEvent, int limit)
+        {
+            PlayerStatisticsViewModel model;
+
+            if (_useCustomTables)
+            {
+                var tournament = FindTournament(year, titleEvent);
+                if (tournament == null) return new PlayerStatisticsViewModel();
+
+                var teamNodes = tournament.Children().Where(x => x.ContentType.Alias == "team").ToList();
+
+                var teamLogoLookup = teamNodes.ToDictionary(
+                    t => t.Name ?? string.Empty,
+                    t => t.Value<IPublishedContent>("image")?.Url() ?? string.Empty,
+                    StringComparer.OrdinalIgnoreCase);
+
+                var licenseNameLookup = teamNodes
+                    .SelectMany(t => t.Children().Where(r => r.ContentType.Alias == "roster"))
+                    .Where(r => r.Value("licenseNumber") != null)
+                    .GroupBy(r => r.Value("licenseNumber")!.ToString()!.Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => $"{g.First().Value<string>("firstName")?.Trim()} {g.First().Value<string>("lastName")?.Trim()}".Trim(),
+                        StringComparer.OrdinalIgnoreCase);
+
+                string ResolveLogoUrl(string? teamName)
+                {
+                    if (string.IsNullOrEmpty(teamName)) return string.Empty;
+                    if (teamLogoLookup.TryGetValue(teamName, out var url)) return url;
+                    var fallback = teamLogoLookup.FirstOrDefault(kv =>
+                        kv.Key.Contains(teamName, StringComparison.OrdinalIgnoreCase) ||
+                        teamName.Contains(kv.Key, StringComparison.OrdinalIgnoreCase));
+                    return fallback.Value ?? string.Empty;
+                }
+
+                string ResolvePlayerName(string? sqlName, string? licenseNumber)
+                {
+                    if (!string.IsNullOrWhiteSpace(sqlName)) return sqlName;
+                    if (!string.IsNullOrEmpty(licenseNumber) &&
+                        licenseNameLookup.TryGetValue(licenseNumber.Trim(), out var name) &&
+                        !string.IsNullOrWhiteSpace(name))
+                        return name;
+                    return string.Empty;
+                }
+
+                var stats = (await _eventDataService.GetPlayerStatisticsAsync(tournament.Key)).ToList();
+
+                model = new PlayerStatisticsViewModel
+                {
+                    PlayerStatistics = stats
+                        .Where(x => x.GamesPlayed > 0)
+                        .Select(x => new PlayerStatistics
+                        {
+                            TeamName    = x.TeamName ?? string.Empty,
+                            PlayerName  = ResolvePlayerName(x.PlayerName, x.LicenseNumber),
+                            GamesPlayed = x.GamesPlayed,
+                            Goals       = x.Goals,
+                            Assists     = x.Assists,
+                            Penalties   = (int)x.Penalties,
+                            TeamLogoUrl = ResolveLogoUrl(x.TeamName),
+                        })
+                        .OrderByDescending(x => x.Total)
+                        .ThenByDescending(x => x.Goals)
+                        .ThenByDescending(x => x.Assists)
+                        .ThenByDescending(x => x.GamesPlayed)
+                        .ThenByDescending(x => x.Penalties)
+                        .ThenByDescending(x => x.TeamName)
+                        .ToList()
+                };
+            }
+            else
+            {
+                var teams = _contentQuery.ContentAtRoot()
+                    .DescendantsOrSelfOfType("team")
+                    .Where(x =>
+                        x.Parent != null && x.Parent.Name == year.ToString() &&
+                        x.Parent.Parent != null && x.Parent.Parent.Value<string>("EventShotCode") == titleEvent)
+                    .ToList();
+
+                if (!teams.Any()) return new PlayerStatisticsViewModel();
+
+                model = new PlayerStatisticsViewModel
+                {
+                    PlayerStatistics = teams
+                        .SelectMany(x => x.Children)
+                        .Select(player => new PlayerStatistics
+                        {
+                            TeamName     = player.Parent.Name,
+                            PlayerName   = player.Value<string>("playerName"),
+                            Role         = player.Value<string>("role"),
+                            JerseyNumber = player.Value<int>("jerseyNumber"),
+                            GamesPlayed  = player.Value<int>("gamesPlayed"),
+                            Goals        = player.Value<int>("goals"),
+                            Assists      = player.Value<int>("assists"),
+                            Penalties    = player.Value<int>("penalties"),
+                            TeamLogoUrl  = player.Parent.Value<IPublishedContent>("image")?.Url() ?? string.Empty,
+                        })
+                        .Where(x => x.GamesPlayed > 0)
+                        .OrderByDescending(x => x.Total)
+                        .ThenByDescending(x => x.Goals)
+                        .ThenByDescending(x => x.Assists)
+                        .ThenByDescending(x => x.GamesPlayed)
+                        .ThenByDescending(x => x.Penalties)
+                        .ThenByDescending(x => x.TeamName)
+                        .ToList()
+                };
+            }
+
+            if (limit > 0)
+                model.PlayerStatistics = model.PlayerStatistics.Take(limit).ToList();
+
+            return model;
+        }
+
+        public PermissionLetters? GetPermissionDocumentsViewModel(int tournamentId, int teamId)
+        {
+            var tournament = GetTournament(tournamentId);
+            if (tournament == null) return null;
+
+            var team = GetTournamentTeamById(teamId, tournament);
+            if (team == null) return null;
+
+            var rosterMembers = team.Children().Where(x => x.ContentType.Alias == "roster").ToList();
+
+            return new PermissionLetters
+            {
+                Permissionletters = team.Children().Where(x => x.ContentType.Alias == "guestPlayerPermission").ToList(),
+                Players = rosterMembers.Where(x => !x.Value<bool>("isBenchOfficial")).ToList(),
+            };
+        }
+
+        public ITCEventInformationViewModel? GetEventInformationViewModel(int id)
+        {
+            var rootContent = _contentQuery.ContentAtRoot().ToList();
+            var tournaments = rootContent
+                .FirstOrDefault(x => x.Name == "Home")!.Children()?
+                .FirstOrDefault(x => x.Name == "Tournaments")!.Children().ToList();
+
+            var cups = tournaments
+                .FirstOrDefault(x => x.Name == "European Cups")
+                .Children()
+                .Select(x => x.Children.FirstOrDefault(c => c.Name == DateTime.Now.Year.ToString()))
+                .ToList();
+
+            var championships = tournaments
+                .FirstOrDefault(x => x.Name == "European Championships")
+                .Children()
+                .Select(x => x.Children.FirstOrDefault(c => c.Name == DateTime.Now.Year.ToString()))
+                .ToList();
+
+            var nonTitle = tournaments
+                .FirstOrDefault(x => x.Name == "None Title Events")
+                .Children()
+                .ToList();
+
+            var allEvents = cups.Where(x => x != null)
+                .Concat(championships.Where(x => x != null))
+                .Concat(nonTitle);
+
+            var selectedEvent = allEvents.FirstOrDefault(x => x.Id == id);
+            if (selectedEvent == null) return null;
+
+            var teams = selectedEvent.Children.Where(x => x.ContentType.Alias == "team").ToList();
+
+            return new ITCEventInformationViewModel
+            {
+                EventName      = selectedEvent.Parent.Name,
+                AgeGroup       = selectedEvent.Parent.Value<string>("AgeGroup") ?? selectedEvent.Value<string>("AgeGroup"),
+                ShortCode      = selectedEvent.Parent.Value<string>("EventShotCode"),
+                EvenLocation   = selectedEvent.Value<string>("venueAddress"),
+                EventStartDate = selectedEvent.Value<DateTime>("eventStartDate"),
+                EventEndDate   = selectedEvent.Value<DateTime>("eventEndDate"),
+                HostingClub    = selectedEvent.Value<string>("hostClub"),
+                HostingCountry = selectedEvent.Value<string>("hostCountry"),
+                SanctionNumber = selectedEvent.Value<string>("sanctionNumber"),
+                IsChampionship = false,
+                Teams          = teams.Select(x => x.Name).ToList()
+            };
+        }
+
+        public IEnumerable<LiveFeedViewModel> GetLiveFeeds(IPublishedContent tournament)
+        {
+            return tournament.Children()
+                .Where(c => c.ContentType.Alias == "liveFeeds")
+                .OrderBy(c => c.Value<int>("feedOrder"))
+                .Select(c => new LiveFeedViewModel
+                {
+                    Id = c.Id,
+                    Name = System.Text.RegularExpressions.Regex.Replace(c.Name ?? string.Empty, @"\s*\(\d+\)$", string.Empty).Trim(),
+                    FeedUrl = c.Value<Umbraco.Cms.Core.Models.Link>("liveFeedUrl")?.Url,
+                    LiveFeedDateTime = c.Value<DateTime>("liveFeedDateTime"),
+                    FeedOrder = c.Value<int>("feedOrder"),
+                    ShowInSite = c.Value<bool>("showInSite")
+                });
         }
 
     }

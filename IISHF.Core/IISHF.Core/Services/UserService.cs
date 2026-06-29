@@ -70,24 +70,24 @@ namespace IISHF.Core.Services
         {
             var identityUser =
                 MemberIdentityUser.CreateNew(model.EmailAddress, model.EmailAddress, "Member", true, $"{model.FirstName} {model.LastName}");
-            var identityResult = await _memberManager.CreateAsync(
-                identityUser,
-                model.Password);
+            await _memberManager.CreateAsync(identityUser, model.Password);
 
             var newMember = _services.MemberService.GetById(int.Parse(identityUser.Id));
-
             _services.MemberService.AssignRole(newMember.Id, "Standard User");
 
             var token = Guid.NewGuid();
             newMember.SetValue("emailVerificationToken", token);
 
-            _services.MemberService.Save(newMember);
-
+            // Apply invitation values — SetMemberInvitationValues does its own Save
             var invitation = _contentQuery.Content(model.InvitationKey);
-
             if (invitation != null)
             {
                 SetMemberInvitationValues(model, invitation, newMember);
+            }
+            else
+            {
+                // No invitation — save the token manually
+                _services.MemberService.Save(newMember);
             }
 
             var template = _iishfMediaService.GetMediaTemplate("MemberRegistration");
@@ -101,6 +101,7 @@ namespace IISHF.Core.Services
                 TokenUrl = new Uri($"{_httpContextAccessor.HttpContext.Request.Scheme}://{_httpContextAccessor.HttpContext.Request.Host}/verify?token={token}")
             }, templateUri, "IISHF Membership registration");
 
+            // Final save to record that the verification email was sent
             newMember.SetValue("verificationEmailSentDate", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss"));
             _services.MemberService.Save(newMember);
 
@@ -119,6 +120,7 @@ namespace IISHF.Core.Services
 
         private void SetMemberInvitationValues(RegisterViewModel model, IPublishedContent? invitation, IMember newMember)
         {
+            // Set all member properties first — caller does a single Save at the end
             newMember.SetValue("isNMA", invitation.Value<bool>("isNma"));
             newMember.SetValue("isIISHF", invitation.Value<bool>("isIISHF"));
             newMember.SetValue("isClubContact", invitation.Value<bool>("isClubContact"));
@@ -133,57 +135,45 @@ namespace IISHF.Core.Services
                 clubContent.SetValue("primaryClubContactEmail", invitation.Value<string>("emailAddress"));
                 clubContent.SetValue("primaryClubContact", invitation.Value<string>("inviteeName"));
                 _contentService.SaveAndPublish(clubContent);
+
+                // Set clubName on member — saved once by caller
+                newMember.SetValue("clubName", club.Name);
             }
 
             if (invitation.Value<bool>("teamAdministrator"))
             {
-
                 var ageGroups = new List<string>();
+                var teamsToSave = new List<IContent>();
+
                 foreach (var team in invitation.Children().Where(x => x.ContentType.Alias == "memberInvitationTeam"))
                 {
-                    var invitaionTeam = _contentQuery.Content(team.Value<Guid>("teamKey"));
-                    var teamContent = _contentService.GetById(invitaionTeam.Id);
+                    var invitationTeam = _contentQuery.Content(team.Value<Guid>("teamKey"));
+                    var teamContent = _contentService.GetById(invitationTeam.Id);
                     teamContent.SetValue("teamContactEmail", invitation.Value<string>("emailAddress"));
                     teamContent.SetValue("teamContactName", invitation.Value<string>("inviteeName"));
-                    _contentService.SaveAndPublish(teamContent);
+                    teamsToSave.Add(teamContent);
 
-                    var ageGroup = invitaionTeam.Parent.Name;
-
+                    var ageGroup = invitationTeam.Parent.Name;
                     if (ageGroup != null && ageGroup.Contains("Women", StringComparison.InvariantCultureIgnoreCase))
-                    {
                         ageGroup = "Women";
-                    }
 
                     ageGroups.Add(ageGroup);
                 }
 
-                try
-                {
-                    var json = JsonSerializer.Serialize(ageGroups);
-                    newMember.SetValue("ageGroup", json);
-                    newMember.SetValue("teamAdministrator", true);
-                    _services.MemberService.Save(newMember);
-                }
-                catch (Exception e)
-                {
-                    Console.WriteLine(e);
-                    throw;
-                }
-            }
+                foreach (var team in teamsToSave)
+                    _contentService.SaveAndPublish(team);
 
-            if (invitation.Value<bool>("teamAdministrator") || invitation.Value<bool>("isClubContact"))
-            {
+                newMember.SetValue("ageGroup", JsonSerializer.Serialize(ageGroups));
+                newMember.SetValue("teamAdministrator", true);
+
                 var club = _contentQuery.Content(invitation.Value<Guid>("clubKey"));
                 newMember.SetValue("clubName", club.Name);
-                _services.MemberService.Save(newMember);
-
             }
 
             if (invitation.Value<bool>("isIISHF"))
             {
                 var nma = _contentQuery.Content(invitation.Value<Guid>("nmaKey"));
                 newMember.SetValue("nationalMemberAssosiciation", nma.Name);
-                _services.MemberService.Save(newMember);
             }
 
             if (invitation.Value<bool>("isNma"))
@@ -197,13 +187,16 @@ namespace IISHF.Core.Services
 
                 if (roles.Any())
                 {
-                    var nmaItcApprover = roles.SingleOrDefault(x => x.Name == "ITC Approver").Name ?? string.Empty;
+                    var nmaItcApprover = roles.SingleOrDefault(x => x.Name == "ITC Approver")?.Name ?? string.Empty;
                     newMember.SetValue("nMAITCApprover", !string.IsNullOrWhiteSpace(nmaItcApprover));
-                    _services.MemberService.Save(newMember);
                 }
 
                 _contentService.SaveAndPublish(nmaContact);
             }
+
+            // Single save for all member property changes — caller may do an additional
+            // save for verificationEmailSentDate after email is sent
+            _services.MemberService.Save(newMember);
         }
 
         public Guid GetVerificationKey(IMember member, Guid token, bool redirectToPasswordReset)

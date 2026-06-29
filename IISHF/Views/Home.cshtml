@@ -1,4 +1,4 @@
-﻿@using Umbraco.Cms.Web.Common.PublishedModels;
+@using Umbraco.Cms.Web.Common.PublishedModels;
 @using Umbraco.Cms.Core.Models.PublishedContent;
 @inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<ContentModels.Home>
 @using ContentModels = Umbraco.Cms.Web.Common.PublishedModels;
@@ -44,14 +44,14 @@
     if (currentEvent != null)
     {
         liveFeed = currentEvent.Children()
-            .OfType<IPublishedContent>()  // Ensure it's published content
+            .OfType<IPublishedContent>()
             .Where(c => c.ContentType.Alias == "liveFeeds")
-            .Where(c => c.Value<DateTime>("LiveFeedDateTime").Date == today)  // Filter by LiveFeedDateTime date
+            .Where(c => c.Value<DateTime>("LiveFeedDateTime").Date == today)
             .OrderByDescending(c => c.Value<DateTime>("LiveFeedDateTime"))
             .ToList();
 
         games = currentEvent.Children()
-            .OfType<IPublishedContent>()  // Ensure it's published content
+            .OfType<IPublishedContent>()
             .Where(c => c.ContentType.Alias == "game")
             .OrderByDescending(c => c.Value<DateTime>("ScheduleDateTime"))
             .ToList();
@@ -147,8 +147,8 @@
         <div class="container mt-3">
             <div class="row" id="live-feed-container">
                 <h1 class="text-center mb-4">IISHF @currentEvent.Parent.Name @currentEvent.Name <span class="orange">Live</span> feed</h1>
+                <h2>If the game you are looking for is not showing, please navigate to the <a href="https://www.iishf.com/tournaments/european-cups/men-european-cup/#media">event media page</a></h2>
                 @{
-
                     if (!liveFeed.Any(x => x.Value<bool>("ShowInSite")))
                     {
                         <h3 class="text-center">No video feeds are currently available for this event</h3>
@@ -162,7 +162,7 @@
                         <h3>@liveFeed.FirstOrDefault().Name</h3>
                         <h5>Feed Time CET: @feedFromTime</h5>
 
-                        if (link.Url.ToLower().Contains("youtube")) 
+                        if (link.Url.ToLower().Contains("youtube"))
                         {
                             var src = $"https://www.youtube.com/embed/{@link.Url.Split('/').Last()}";
                             <div class="row mb-5">
@@ -180,23 +180,18 @@
                             var lower = link.Url.ToLower();
                             string twitchSrc;
 
-                            // Try to extract a VOD ID from ".../videos/1234567890"
                             var vodIdPart = lower.Contains("/videos/")
-                            ? lower.Split("/videos/")[1].Split('?')[0]  // take number before query string
+                            ? lower.Split("/videos/")[1].Split('?')[0]
                             : null;
 
                             if (!string.IsNullOrWhiteSpace(vodIdPart) && long.TryParse(vodIdPart, out var vodId))
                             {
-                                // Specific VOD embed
                                 twitchSrc = $"https://player.twitch.tv/?video=v{vodId}&parent=iishf.com&parent=www.iishf.com&autoplay=false&muted=false";
                             }
                             else
                             {
-                                // Fallback → live channel
-                                // Channel name is always the part after twitch.tv/
                                 var parts = lower.Split(new[] { "twitch.tv/" }, StringSplitOptions.None);
                                 var channelName = parts.Length > 1 ? parts[1].Split('/')[0] : "wolfpack_ternitz";
-
                                 twitchSrc = $"https://player.twitch.tv/?channel={channelName}&parent=iishf.com&parent=www.iishf.com&autoplay=true&muted=true";
                             }
 
@@ -204,7 +199,6 @@
                                 <iframe width="640" height="420" src="@twitchSrc" title="Twitch player" frameborder="0" allow="autoplay; fullscreen" allowfullscreen></iframe>
                             </div>
                         }
-
                     }
                     else
                     {
@@ -213,21 +207,45 @@
                             var link = feed.Value<Umbraco.Cms.Core.Models.Link>("liveFeedUrl");
                             var feedFromTime = feed.Value<DateTime>("liveFeedDateTime").ToString("F");
                             var feedId = $"feed{feed.Id}";
+                            var cetZone = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
+                            var feedTimeCet = feed.Value<DateTime>("liveFeedDateTime");
+                            var feedTimeUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(feedTimeCet, DateTimeKind.Unspecified), cetZone);
+                            var feedTimeIso = feedTimeUtc.ToString("O");
+                            var feedOrder = feed.Value<int>("feedOrder");
 
-                            <div class="col-md-4 feed-item" id="@feedId" style="display:none;">
+                            <div class="col-md-6 feed-item" id="@feedId" data-feed-time="@feedTimeIso" data-feed-order="@feedOrder" style="display:none;">
                                 <h3>@feed.Name</h3>
                                 <h5>Feed Time CET: @feedFromTime</h5>
                                 @{
                                     if (link.Url.ToLower().Contains("youtube"))
                                     {
-                                        var src = $"https://www.youtube.com/embed/{@link.Url.Split('/').Last()}";
-                                        <iframe width="100%" height="210" src="@src" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+                                        var src = $"https://www.youtube.com/embed/{link.Url.Split('/').Last()}";
+                                        <iframe width="100%" height="315" src="@src" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
                                     }
                                     else if (link.Url.ToLower().Contains("sportdeutschland") || link.Url.ToLower().Contains("sporteurope"))
                                     {
-                                        <iframe src="@link.Url" width="100%" height="210" frameborder="0" allowfullscreen></iframe>
+                                        <iframe src="@link.Url" width="100%" height="315" frameborder="0" allowfullscreen></iframe>
                                     }
-                               }
+                                    else if (link.Url.ToLower().Contains("twitch.tv"))
+                                    {
+                                        var lower = link.Url.ToLower();
+                                        string twitchSrc;
+                                        var vodIdPart = lower.Contains("/videos/")
+                                        ? lower.Split("/videos/")[1].Split('?')[0]
+                                        : null;
+                                        if (!string.IsNullOrWhiteSpace(vodIdPart) && long.TryParse(vodIdPart, out var vodId))
+                                        {
+                                            twitchSrc = $"https://player.twitch.tv/?video=v{vodId}&parent=iishf.com&parent=www.iishf.com&autoplay=false&muted=false";
+                                        }
+                                        else
+                                        {
+                                            var parts = lower.Split(new[] { "twitch.tv/" }, StringSplitOptions.None);
+                                            var channelName = parts.Length > 1 ? parts[1].Split('/')[0] : "wolfpack_ternitz";
+                                            twitchSrc = $"https://player.twitch.tv/?channel={channelName}&parent=iishf.com&parent=www.iishf.com&autoplay=true&muted=true";
+                                        }
+                                        <iframe width="100%" height="315" src="@twitchSrc" title="Twitch player" frameborder="0" allow="autoplay; fullscreen" allowfullscreen></iframe>
+                                    }
+                                }
                             </div>
                         }
                     }
@@ -236,8 +254,6 @@
         </div>
     }
 }
-
-
 
 @await Html.PartialAsync("News/LatestNewsLimit6")
 
@@ -268,50 +284,69 @@
 <script>
     $(document).ready(function () {
 
-        // ToDo
-        // Move both video video feeds and home event section into their own 
-        // respective views show when fully rendered. 
-
-        // At a glance scores view needs to be pulled every minute as per events
-        // and all in one page. 
-        function parseFeedTime(feedTimeStr) {
-            // Directly parse the feed time string into a Date object
-            let date = new Date(feedTimeStr);
-            return date;
-        }
-
-        function showFeed(feedTime) {
-            const currentTime = new Date(); // Current time in user's local timezone
-            const timeDifference = Math.abs(feedTime.getTime() - currentTime.getTime());
-            console.log(`Feed Time: ${feedTime}, Current Time: ${currentTime}, Difference: ${timeDifference} ms`);
-            return timeDifference <= 3000000; // Adjusted to 50 minutes difference
-        }
+        var feedCarouselInterval = null;
 
         function updateVisibleFeeds() {
             const feedItems = $("#live-feed-container .feed-item").toArray();
             console.log(`Total feeds loaded: ${feedItems.length}`);
 
-            const relevantFeeds = [];
-            feedItems.forEach(item => {
-                const feedTimeText = $(item).find("h5").text().split("Feed Time CET: ")[1];
-                const feedTime = parseFeedTime(feedTimeText);
-                if (showFeed(feedTime)) {
-                    relevantFeeds.push(item);
+            if (feedItems.length === 0) return;
+
+            if (feedCarouselInterval) {
+                clearInterval(feedCarouselInterval);
+                feedCarouselInterval = null;
+            }
+
+            if (feedItems.length <= 4) {
+                // 4 or fewer — show them all
+                $(feedItems).show();
+            } else {
+                // 5 or more — sliding window of 4, advancing by 1 game at a time.
+                // Advances when the start time of the second visible game has passed.
+
+                function showActiveFeed() {
+                    const now = new Date();
+
+                    const sorted = feedItems.slice().sort(function (a, b) {
+                        var orderA = parseInt($(a).attr('data-feed-order')) || 999;
+                        var orderB = parseInt($(b).attr('data-feed-order')) || 999;
+                        if (orderA !== orderB) return orderA - orderB;
+                        return new Date($(a).attr('data-feed-time')) - new Date($(b).attr('data-feed-time'));
+                    });
+
+                    // Slide window forward by 1 each time the second item in the
+                    // current window's start time has passed
+                    var windowStart = 0;
+                    for (var i = 0; i < sorted.length - 1; i++) {
+                        var triggerTime = new Date($(sorted[i + 1]).attr('data-feed-time'));
+                        if (triggerTime.getTime() <= now.getTime()) {
+                            windowStart = i + 1;
+                        } else {
+                            break;
+                        }
+                    }
+
+                    // Always keep the last 4 visible when all games are done
+                    if (windowStart > sorted.length - 4) {
+                        windowStart = Math.max(0, sorted.length - 4);
+                    }
+
+                    $(feedItems).hide();
+                    for (var j = windowStart; j < Math.min(windowStart + 4, sorted.length); j++) {
+                        $(sorted[j]).show();
+                    }
                 }
-            });
 
-            console.log(`Relevant feeds found: ${relevantFeeds.length}`);
-
-            // Hide all feeds first
-            $(feedItems).hide();
-
-            // Show only the relevant feeds (up to 3)
-            $(relevantFeeds.slice(0, 3)).show();
+                showActiveFeed();
+                feedCarouselInterval = setInterval(showActiveFeed, 60000);
+            }
         }
 
-        updateVisibleFeeds(); // Initial update on page load
+        updateVisibleFeeds();
 
-        setInterval(updateVisibleFeeds, 60000); // Update visibility every minute
+        connection.on("UpdateLiveFeeds", function () {
+            window.location.reload();
+        });
 
         const section = $('.home-event-section');
         let isDown = false;
@@ -342,9 +377,10 @@
             if (!isDown) return;
             e.preventDefault();
             const x = e.pageX - section.offset().left;
-            const walk = (x - startX) * 3; // Adjust the scroll speed
+            const walk = (x - startX) * 3;
             section.scrollLeft(scrollLeft - walk);
         });
 
     });
 </script>
+<!-- simon -->

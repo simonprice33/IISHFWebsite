@@ -1,11 +1,14 @@
 using System.Configuration;
 using IISHF.Core.Configurations;
 using IISHF.Core.Hubs;
+using IISHF.Core.Infrastructure;
 using IISHF.Core.Infrastructure.Mail;
 using IISHF.Core.Interfaces;
 using IISHF.Core.Services;
+using IISHF.Core.Services.Data;
 using IISHF.Core.Settings;
 using IISHF.ExcelToPdf.Interfaces;
+using Microsoft.AspNetCore.DataProtection;
 using Umbraco.Cms.Core.Mail;
 using Umbraco.Cms.Core.Services;
 using Umbraco.StorageProviders.AzureBlob;
@@ -84,6 +87,40 @@ namespace IISHF
             services.AddSingleton<IEmailSender, UmbracoMailSender>();
 
 
+            // Persist Data Protection keys to disk so antiforgery tokens survive
+            // app restarts and NSSM service recovery. Without this, every restart
+            // invalidates existing browser sessions causing 500 errors on page load.
+            services.AddDataProtection()
+                .PersistKeysToFileSystem(new System.IO.DirectoryInfo(@"C:\Sites\iishf.com\DataProtection-Keys"))
+                .SetApplicationName("IISHF");
+
+            // ── Tournament Data Service ─────────────────────────────────────────────
+            // Always registered — controllers dual-write to both Umbraco and SQL.
+            // Images, media, documents, member accounts remain in Umbraco only.
+            services.AddScoped<SqlTournamentDataService>();
+
+            // ── Event Data Store ────────────────────────────────────────────────────
+            // Feature-flagged: false = Umbraco pipeline, true = custom SQL tables
+            // SqlEventDataService is always registered so the migration service can use it
+            services.AddScoped<SqlEventDataService>();
+            services.AddScoped<IEventDataMigrationService, EventDataMigrationService>();
+
+            var useCustomTables = _config.GetValue<bool>("EventDataStore:UseCustomTables");
+            if (useCustomTables)
+            {
+                services.AddScoped<IEventDataService, SqlEventDataService>();
+            }
+            else
+            {
+                services.AddScoped<IEventDataService, UmbracoEventDataService>();
+            }
+
+            // Background task queue — offloads high-frequency write operations
+            // (score updates, rankings, placements) off request threads during events.
+            // Singleton queue + hosted service processes items serially to avoid DB lock contention.
+            services.AddSingleton<IBackgroundTaskQueue, BackgroundTaskQueue>();
+            services.AddHostedService<QueuedHostedService>();
+
             // MVC and SignalR
             services.AddControllersWithViews();
             services.AddSignalR();
@@ -99,12 +136,12 @@ namespace IISHF
 
             app.UseHttpsRedirection();
 
-            // Forwarded headers (important for NGINX/Azure)
+            // Forwarded headers — required when running behind nginx
             app.UseForwardedHeaders(new ForwardedHeadersOptions
             {
                 ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
                                    Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto,
-                KnownProxies = { System.Net.IPAddress.Parse("127.0.0.1") } // adjust if needed
+                KnownProxies = { System.Net.IPAddress.Parse("127.0.0.1") }
             });
 
             // Static files and routing
@@ -123,6 +160,9 @@ namespace IISHF
                     u.UseInstallerEndpoints();
                     u.UseBackOfficeEndpoints();
                     u.UseWebsiteEndpoints();
+
+                    // API controllers
+                    u.EndpointRouteBuilder.MapControllers();
 
                     // Azure SignalR Hub
                     u.EndpointRouteBuilder.MapHub<DataHub>("/dataHub");

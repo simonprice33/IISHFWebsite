@@ -18,6 +18,8 @@ namespace IISHF.Core.Interfaces
 
         IPublishedContent? GetTournament(bool isChampionships, string titleEvent, string eventYear);
 
+        IPublishedContent? FindTournament(int year, string titleEvent);
+
         IPublishedContent? GetTournamentTeamByName(string teamName, IPublishedContent tournament);
 
         IPublishedContent? GetTournamentTeamById(int id, IPublishedContent tournament);
@@ -73,5 +75,17 @@ namespace IISHF.Core.Interfaces
         Task LinkNmaTeamToTournamentTeam(IPublishedContent tournament, int teamId, int tournamentTeamId);
 
         Task NotifyTeamOfRejection(IPublishedContent team, IPublishedContent namTeam);
+
+        IEnumerable<LiveFeedViewModel> GetLiveFeeds(IPublishedContent tournament);
+
+        Task<GroupRankingsViewModel> GetGroupRankingsViewModel(int year, string titleEvent, string group);
+
+        Task<FinalPlacementsViewModel> GetFinalPlacementsViewModel(int year, string titleEvent);
+
+        Task<PlayerStatisticsViewModel> GetPlayerStatisticsViewModel(int year, string titleEvent, int limit);
+
+        PermissionLetters? GetPermissionDocumentsViewModel(int tournamentId, int teamId);
+
+        ITCEventInformationViewModel? GetEventInformationViewModel(int id);
     }
 }

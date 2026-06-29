@@ -48,20 +48,14 @@ namespace IISHF.Core.Services
             _logger = logger;
         }
 
-        public async Task UpdateNmaTeamHistory(string html, IPublishedContent team)
+        public Task UpdateNmaTeamHistory(string html, IPublishedContent team)
         {
             var nmaTeam = _contentService.GetById(team.Id);
-            if (nmaTeam == null)
-            {
-                return;
-            }
+            if (nmaTeam == null) return Task.CompletedTask;
 
-            await Task.Run(() =>
-            {
-                nmaTeam.SetValue("teamHistory", html);
-                _contentService.SaveAndPublish(nmaTeam);
-                return Task.CompletedTask;
-            });
+            nmaTeam.SetValue("teamHistory", html);
+            _contentService.SaveAndPublish(nmaTeam);
+            return Task.CompletedTask;
         }
 
         public async Task<IMedia>? UploadTeamPhoto(IFormFile file, string teamPhoto)
@@ -76,56 +70,43 @@ namespace IISHF.Core.Services
 
         private async Task<IMedia> CreateMediaAsync(IFormFile file, string directory)
         {
-            return await Task.Run(async () =>
+            try
             {
-                try
-                {
-                    await using var stream = file.OpenReadStream();
-                    int folderId = EnsureFolderExists(directory);
-                    IMedia media = _umbracoMediaService.CreateMedia(file.FileName, folderId,
-                        Constants.Conventions.MediaTypes.Image);
-                    media.SetValue(_mediaFileManager, _mediaUrlGeneratorCollection, _shortStringHelper,
-                        _contentTypeBaseServiceProvider,
-                        Constants.Conventions.Media.File, file.FileName, stream);
-                    _umbracoMediaService.Save(media);
-                    return media;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "unable to upload media");
-                    throw;
-                }
-
-            });
-
+                await using var stream = file.OpenReadStream();
+                int folderId = EnsureFolderExists(directory);
+                IMedia media = _umbracoMediaService.CreateMedia(file.FileName, folderId,
+                    Constants.Conventions.MediaTypes.Image);
+                media.SetValue(_mediaFileManager, _mediaUrlGeneratorCollection, _shortStringHelper,
+                    _contentTypeBaseServiceProvider,
+                    Constants.Conventions.Media.File, file.FileName, stream);
+                _umbracoMediaService.Save(media);
+                return media;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "unable to upload media");
+                throw;
+            }
         }
 
-        private async Task<IMedia> CreateMediaAsync(Stream stream, string fileName, string directory)
+        private Task<IMedia> CreateMediaAsync(Stream stream, string fileName, string directory)
         {
-            return await Task.Run(async () =>
+            try
             {
-                try
-                {
-                    int folderId = EnsureFolderExists(directory);
-                    // Use the generic File media type — NOT Image — so Umbraco does not
-                    // attempt image processing (dimension extraction, cropping etc.) on
-                    // non-image files such as .xlsx and .pdf.
-                    IMedia media = _umbracoMediaService.CreateMedia(fileName, folderId,
-                        Constants.Conventions.MediaTypes.File);
-                    media.SetValue(_mediaFileManager, _mediaUrlGeneratorCollection, _shortStringHelper,
-                        _contentTypeBaseServiceProvider,
-                        Constants.Conventions.Media.File, fileName, stream);
-                    _umbracoMediaService.Save(media);
-                    return media;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "unable to upload media");
-                    throw;
-                }
-
-            });
-
+                int folderId = EnsureFolderExists(directory);
+                IMedia media = _umbracoMediaService.CreateMedia(fileName, folderId,
+                    Constants.Conventions.MediaTypes.File);
+                media.SetValue(_mediaFileManager, _mediaUrlGeneratorCollection, _shortStringHelper,
+                    _contentTypeBaseServiceProvider,
+                    Constants.Conventions.Media.File, fileName, stream);
+                _umbracoMediaService.Save(media);
+                return Task.FromResult(media);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "unable to upload media");
+                throw;
+            }
         }
 
 
@@ -197,45 +178,36 @@ namespace IISHF.Core.Services
             await AddMediaToTeam(image, nmaTeam, propertyAlias);
         }
 
-        public async Task DeleteMedia(int sponsorId, int mediaId)
+        public Task DeleteMedia(int sponsorId, int mediaId)
         {
-            await Task.Run(() =>
-            {
-                var content = _contentService.GetById(sponsorId);
-                var media = _umbracoMediaService.GetById(mediaId);
-                
-                _contentService.Delete(content);
-                _umbracoMediaService.Delete(media);
-            });
+            var content = _contentService.GetById(sponsorId);
+            var media = _umbracoMediaService.GetById(mediaId);
+            _contentService.Delete(content);
+            _umbracoMediaService.Delete(media);
+            return Task.CompletedTask;
         }
 
-        public async Task RemoveImageFromTeam(IPublishedContent nmaTeam, string propertyAlias)
+        public Task RemoveImageFromTeam(IPublishedContent nmaTeam, string propertyAlias)
         {
-            await Task.Run(() =>
+            var team = _contentService.GetById(nmaTeam.Id);
+            if (team != null)
             {
-                var team = _contentService.GetById(nmaTeam.Id);
-                if (team != null)
-                {
-                    team.SetValue(propertyAlias, string.Empty);
-                    _contentService.SaveAndPublish(team);
-                }
-            });
+                team.SetValue(propertyAlias, string.Empty);
+                _contentService.SaveAndPublish(team);
+            }
+            return Task.CompletedTask;
         }
 
-        public async Task AddMediaToTeam(IMedia image, IContent team, string propertyAlias)
+        public Task AddMediaToTeam(IMedia image, IContent team, string propertyAlias)
         {
             if (team != null)
             {
-                await Task.Run(() =>
-                {
-                    var media = _contentQuery.Media(image.Key);
-                    var udi = Udi.Create(Constants.UdiEntityType.Media, media.Key);
-                    team.SetValue(propertyAlias, udi.ToString());
-
-                    _contentService.SaveAndPublish(team);
-                    return Task.CompletedTask;
-                });
+                var media = _contentQuery.Media(image.Key);
+                var udi = Udi.Create(Constants.UdiEntityType.Media, media.Key);
+                team.SetValue(propertyAlias, udi.ToString());
+                _contentService.SaveAndPublish(team);
             }
+            return Task.CompletedTask;
         }
 
         private int EnsureFolderExists(string folderName)

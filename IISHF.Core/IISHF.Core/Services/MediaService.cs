@@ -55,6 +55,62 @@ namespace IISHF.Core.Services
             }
         }
 
+        public bool UpdateLiveFeedUrl(int feedId, string feedName, Uri feedUri, DateTime? liveFeedDateTime)
+        {
+            var content = _contentService.GetById(feedId);
+            if (content == null) return false;
+
+            var linkObject = new
+            {
+                name = feedName,
+                url = feedUri,
+                target = "_blank",
+            };
+            var jsonLinkArray = JsonSerializer.Serialize(new[] { linkObject });
+
+            content.SetValue("liveFeedUrl", jsonLinkArray);
+
+            if (liveFeedDateTime.HasValue)
+            {
+                content.SetValue("liveFeedDateTime", liveFeedDateTime.Value);
+            }
+
+            _contentService.SaveAndPublish(content);
+
+            return true;
+        }
+
+        public void ApplyLiveFeedDelay(IPublishedContent tournament, int delayMinutes)
+        {
+            var now = DateTime.UtcNow;
+
+            var feeds = tournament.Children()
+                .Where(c => c.ContentType.Alias == "liveFeeds")
+                .OrderBy(c => c.Value<DateTime>("liveFeedDateTime"))
+                .ToList();
+
+            // Find the last feed whose time is in the past — that is the currently live game
+            var currentFeed = feeds.LastOrDefault(c => c.Value<DateTime>("liveFeedDateTime") <= now);
+
+            var feedsToUpdate = feeds
+                .Where(c => c.Value<DateTime>("liveFeedDateTime") > now)
+                .ToList();
+
+            if (currentFeed != null)
+                feedsToUpdate.Insert(0, currentFeed);
+
+            foreach (var feed in feedsToUpdate)
+            {
+                var content = _contentService.GetById(feed.Id);
+                if (content == null) continue;
+
+                var existing = content.GetValue<DateTime>("liveFeedDateTime");
+                var updated = existing.AddMinutes(delayMinutes);
+                content.SetValue("liveFeedDateTime", updated);
+                _contentService.SaveAndPublish(content);
+            }
+        }
+
         public IMedia? GetMediaTemplate(string templateName)
         {
             var existingFolder = _umbracoMediaService.GetRootMedia().FirstOrDefault(x => x.Name == "Templates" && x.ContentType.Alias == Umbraco.Cms.Core.Constants.Conventions.MediaTypes.Folder);

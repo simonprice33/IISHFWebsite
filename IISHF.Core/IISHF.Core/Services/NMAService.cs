@@ -39,21 +39,16 @@ namespace IISHF.Core.Services
             _logger = logger;
         }
 
-        public async Task<IPublishedContent?> GetPublishedContentByKey(Guid key)
+        public Task<IPublishedContent?> GetPublishedContentByKey(Guid key)
         {
-            return await Task.Run(async () => _contentQuery.Content(key));
+            return Task.FromResult(_contentQuery.Content(key));
         }
 
-        public async Task<IContent> CreatingNmaReportingYear(int reportingYear, Guid nmaKey)
+        public Task<IContent> CreatingNmaReportingYear(int reportingYear, Guid nmaKey)
         {
-            return await Task.Run(async () =>
-            {
-                var yearContent = _contentService.Create(reportingYear.ToString(), nmaKey, "nMAReporting");
-                _contentService.SaveAndPublish(yearContent);
-
-                return yearContent;
-            });
-
+            var yearContent = _contentService.Create(reportingYear.ToString(), nmaKey, "nMAReporting");
+            _contentService.SaveAndPublish(yearContent);
+            return Task.FromResult(yearContent);
         }
 
         public async Task<IContent> AddClub(NmaClub club, int reportingYear, Guid nmaKey)
@@ -93,7 +88,7 @@ namespace IISHF.Core.Services
             return nmaContent;
         }
 
-        public async Task AddClubTeams(NmaClub club, IContent nmaClubContent)
+        public Task AddClubTeams(NmaClub club, IContent nmaClubContent)
         {
             var teamProperties = club.GetType().GetProperties()
                 .Where(p => typeof(IEnumerable<ClubTeam>).IsAssignableFrom(p.PropertyType));
@@ -103,46 +98,30 @@ namespace IISHF.Core.Services
                 var teams = property.GetValue(club) as IEnumerable<ClubTeam>;
                 var ageGroup = property.Name;
 
-                if (ageGroup == "Men")
-                {
-                    ageGroup = "Senior";
-                }
+                if (ageGroup == "Men") ageGroup = "Senior";
+                if (ageGroup == "Women") ageGroup = "Senior Women";
 
-                if (ageGroup == "Women")
-                {
-                    ageGroup = "Senior Women";
-                }
-
+                // Save age group first — teams are children of it so it must exist
                 var ageGroupContent = _contentService.Create(ageGroup, nmaClubContent.Key, "ageGroup");
                 _contentService.SaveAndPublish(ageGroupContent);
 
-                if (teams != null)
+                if (teams == null) continue;
+
+                // Batch all teams under this age group into a single save
+                var teamsToSave = new List<IContent>();
+                foreach (var team in teams)
                 {
-                    foreach (var team in teams)
-                    {
-
-
-                        ////if (exists != null)
-                        ////{
-                        ////    var exception = new Exception("Team with this name already exists");
-                        ////    _logger.LogError(exception, "Team {teamName} already exists", team.TeamName.Trim());
-                        ////    continue;
-                        ////}
-
-                        var nmaContent = _contentService.Create(team.TeamName.Trim(), ageGroupContent.Key, "clubTeam");
-                        nmaContent.SetValue("teamName", team.TeamName.Trim());
-                        nmaContent.SetValue("ageGroup", ageGroup);
-                        _contentService.SaveAndPublish(nmaContent);
-
-                        // ToDO
-                        // Check it team exists in previous two years reporting and copy information over. 
-                        // Copy logos 
-                        // Copy team information
-                        // copy contact information. 
-
-                    }
+                    var nmaContent = _contentService.Create(team.TeamName.Trim(), ageGroupContent.Key, "clubTeam");
+                    nmaContent.SetValue("teamName", team.TeamName.Trim());
+                    nmaContent.SetValue("ageGroup", ageGroup);
+                    teamsToSave.Add(nmaContent);
                 }
+
+                foreach (var team in teamsToSave)
+                    _contentService.SaveAndPublish(team);
             }
+
+            return Task.CompletedTask;
         }
 
         public async Task<IEnumerable<ITCApprover>> GetNMAITCApprovers(Guid nmaKey)

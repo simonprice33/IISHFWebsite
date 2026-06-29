@@ -3,6 +3,7 @@ using DocumentFormat.OpenXml.Drawing;
 using DocumentFormat.OpenXml.EMMA;
 using DocumentFormat.OpenXml.Math;
 using IISHF.Core.Hubs;
+using IISHF.Core.Infrastructure;
 using IISHF.Core.Interfaces;
 using IISHF.Core.Models;
 using IISHF.Core.Models.ServiceBusMessage;
@@ -13,10 +14,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.TagHelpers;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore.Metadata.Internal;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Web;
+using IISHF.Core.Services.Data;
+using Microsoft.Extensions.Configuration;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Models.PublishedContent;
@@ -49,6 +53,10 @@ namespace IISHF.Core.Controllers.ApiControllers
         private readonly ILogger<EventsController> _logger;
         private readonly IHubContext<DataHub> _hubContext;
         private readonly IMediaService _iishfMediaService;
+        private readonly IBackgroundTaskQueue _backgroundQueue;
+        private readonly SqlTournamentDataService _tournamentData;
+        private readonly IEventDataService _eventDataService;
+        private readonly bool _useCustomTables;
         private readonly JsonSerializerOptions _options;
 
         public EventsController(
@@ -66,7 +74,11 @@ namespace IISHF.Core.Controllers.ApiControllers
             INMAService nmaService,
             ILogger<EventsController> logger,
             IHubContext<DataHub> hubContext,
-            IMediaService iishfMediaService
+            IMediaService iishfMediaService,
+            IBackgroundTaskQueue backgroundQueue,
+            SqlTournamentDataService tournamentData,
+            IEventDataService eventDataService,
+            IConfiguration configuration
             )
         {
             _contentQuery = contentQuery;
@@ -84,6 +96,10 @@ namespace IISHF.Core.Controllers.ApiControllers
             _logger = logger;
             _hubContext = hubContext;
             _iishfMediaService = iishfMediaService;
+            _backgroundQueue = backgroundQueue;
+            _tournamentData = tournamentData;
+            _eventDataService = eventDataService;
+            _useCustomTables = configuration.GetValue<bool>("EventDataStore:UseCustomTables");
 
             _options = new JsonSerializerOptions
             {
@@ -94,10 +110,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         [HttpPost("Team")]
         public IActionResult PostTeam([FromBody] Team model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                model.EventYear.ToString());
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
             if (tournament == null)
             {
@@ -112,10 +125,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         [HttpPut("Group")]
         public async Task<IActionResult> GroupTeams([FromBody]GroupInformation model )
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                model.EventYear.ToString());
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
             if (tournament == null)
             {
@@ -130,10 +140,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         [HttpPost("Roster")]
         public async Task<IActionResult> PostRosterMember([FromBody] RosterMembers model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                model.EventYear.ToString());
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
             if (tournament == null)
             {
@@ -149,111 +156,140 @@ namespace IISHF.Core.Controllers.ApiControllers
 
             await _rosterService.UpsertRosterMembers(model, team);
 
+            // Dual-write to SQL
+            await _tournamentData.UpsertRosterMembersAsync(
+                tournament.Key, tournament.Name, team.Key, team.Name,
+                model.ItcRosterMembers.Select(r => new Infrastructure.Database.Models.RosterMemberRow
+                {
+                    RosterMemberKey = r.Id > 0 ? _contentQuery.Content(r.Id)?.Key ?? Guid.NewGuid() : Guid.NewGuid(),
+                    LicenseNumber   = r.License,
+                    FirstName       = r.FirstName,
+                    LastName        = r.LastName,
+                    PlayerName      = r.PlayerName,
+                    DateOfBirth     = r.DateOfBirth.HasValue ? r.DateOfBirth.Value.ToDateTime(TimeOnly.MinValue) : null,
+                    Gender          = r.Gender,
+                    Nationality     = r.Nationality,
+                    Role            = r.Role,
+                    JerseyNumber    = r.JerseyNumber,
+                    IsBenchOfficial = r.IsBenchOfficial,
+                    IsGuest         = r.IsGuest,
+                    NmaCheck        = r.NmaCheck,
+                    IishfCheck      = r.IISHFCheck,
+                    Comments        = r.Comments
+                }).ToList());
+
             return Ok();
         }
 
         [HttpPut("Statistics")]
-        public async Task<IActionResult> PutStatistics([FromBody] UpdatePlayerStatistics model)
+        public IActionResult PutStatistics([FromBody] UpdatePlayerStatistics model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
-            if (tournament == null)
+            if (tournament == null) return NotFound();
+
+            var tournamentKey  = tournament.Key;
+            var tournamentName = tournament.Name;
+            var capturedModel  = model;
+
+            _backgroundQueue.QueueBackgroundWorkItem(async (sp, ct) =>
             {
-                return NotFound();
-            }
+                var eventDataService = sp.GetRequiredService<IEventDataService>();
+                var hubContext       = sp.GetRequiredService<IHubContext<DataHub>>();
 
-            await _eventResultsService.UpdatePlayerStatistics(model, tournament);
-            await _hubContext.Clients.All.SendAsync("UpdatePlayerStats", model.EventYear, model.TitleEvent);
+                await eventDataService.UpdatePlayerStatisticsAsync(tournamentKey, tournamentName, capturedModel);
+                await hubContext.Clients.All.SendAsync("UpdatePlayerStats", capturedModel.EventYear, capturedModel.TitleEvent, ct);
+            });
 
-            return NoContent();
+            return Accepted();
         }
 
         [HttpPut("Ranking")]
         //[ApiKeyAuthorize]
-        public async Task<IActionResult> PutRanking([FromBody] Rankings model)
+        public IActionResult PutRanking([FromBody] Rankings model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
-            if (tournament == null)
+            if (tournament == null) return NotFound();
+
+            var tournamentKey  = tournament.Key;
+            var tournamentName = tournament.Name;
+            var capturedModel  = model;
+
+            _backgroundQueue.QueueBackgroundWorkItem(async (sp, ct) =>
             {
-                return NotFound();
-            }
+                var eventDataService = sp.GetRequiredService<IEventDataService>();
+                var hubContext       = sp.GetRequiredService<IHubContext<DataHub>>();
 
-            _eventResultsService.UpdateGroupRanking(model, tournament);
-            await _hubContext.Clients.All.SendAsync("UpdateGroupRanking", model.EventYear, model.TitleEvent);
+                await eventDataService.UpdateGroupRankingAsync(tournamentKey, tournamentName, capturedModel);
+                await hubContext.Clients.All.SendAsync("UpdateGroupRanking", capturedModel.EventYear, capturedModel.TitleEvent, ct);
+            });
 
-            return NoContent();
+            return Accepted();
         }
 
         [HttpPut("Placement")]
         //[ApiKeyAuthorize]
-        public async Task<IActionResult> PutPlacement([FromBody] TeamPlacements model)
+        public IActionResult PutPlacement([FromBody] TeamPlacements model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
-            if (tournament == null)
+            if (tournament == null) return NotFound();
+
+            var tournamentKey  = tournament.Key;
+            var tournamentName = tournament.Name;
+            var capturedModel  = model;
+
+            _backgroundQueue.QueueBackgroundWorkItem(async (sp, ct) =>
             {
-                return NotFound();
-            }
+                var eventDataService = sp.GetRequiredService<IEventDataService>();
+                var hubContext       = sp.GetRequiredService<IHubContext<DataHub>>();
 
-            _eventResultsService.UpdateFinalPlacement(model, tournament);
-            await _hubContext.Clients.All.SendAsync("UpdateFinalPlacement", model.EventYear, model.TitleEvent);
+                await eventDataService.UpdateFinalPlacementAsync(tournamentKey, tournamentName, capturedModel);
+                await hubContext.Clients.All.SendAsync("UpdateFinalPlacement", capturedModel.EventYear, capturedModel.TitleEvent, ct);
+            });
 
-
-            return NoContent();
+            return Accepted();
         }
 
         [HttpPut("ScheduleGame")]
         //[ApiKeyAuthorize]
-        public async Task<IActionResult> PutScheduleGame([FromBody] UpdateTeamScores model)
+        public IActionResult PutScheduleGame([FromBody] UpdateTeamScores model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
-            if (tournament == null)
-            {
-                return NotFound("Tournament not found");
-            }
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
-            try
+            if (tournament == null) return NotFound("Tournament not found");
+
+            var tournamentKey  = tournament.Key;
+            var tournamentName = tournament.Name;
+            var capturedModel  = model;
+
+            _backgroundQueue.QueueBackgroundWorkItem(async (sp, ct) =>
             {
-                await _tournamentService.UpdateGameWithResults(model, tournament);
-                foreach (var score in model.Scores)
+                var eventDataService = sp.GetRequiredService<IEventDataService>();
+                var hubContext       = sp.GetRequiredService<IHubContext<DataHub>>();
+                var logger           = sp.GetRequiredService<ILogger<EventsController>>();
+
+                try
                 {
-                    await _hubContext.Clients.All.SendAsync("UpdateScores", score.GameNumber, score.HomeScore, score.AwayScore);
+                    await eventDataService.UpdateGameScoresAsync(tournamentKey, tournamentName, capturedModel);
+                    foreach (var score in capturedModel.Scores)
+                        await hubContext.Clients.All.SendAsync("UpdateScores", score.GameNumber, score.HomeScore, score.AwayScore, ct);
                 }
-            }
-            catch (NullReferenceException nEx)
-            {
-                return NotFound(nEx.Message);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "An unhandled exception has been thrown");
-                throw;
-            }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Error during background score update for tournament {Key}", tournamentKey);
+                }
+            });
 
-            return NoContent();
+            return Accepted();
         }
 
         [HttpPut("ScheduleGame/placement")]
         //[ApiKeyAuthorize]
         public async Task<IActionResult> PutSchedulePlacementGame([FromBody] CreateScheduleGames model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
             if (tournament == null)
             {
                 return NotFound("Tournament not found");
@@ -261,6 +297,9 @@ namespace IISHF.Core.Controllers.ApiControllers
             try
             {
                 await _tournamentService.UpdateEventGame(model, tournament);
+
+                if (_useCustomTables)
+                    await _eventDataService.UpsertScheduleGameAsync(tournament.Key, tournament.Name, model);
 
                 var outModel = await _tournamentService.GetScheduleAndResults(model.EventYear, model.TitleEvent, 0, 0, false);
 
@@ -289,20 +328,14 @@ namespace IISHF.Core.Controllers.ApiControllers
         //[ApiKeyAuthorize]
         public IActionResult PostScheduleGame([FromBody] CreateScheduleGames model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
             if (tournament == null)
             {
                 return NotFound();
             }
 
-            if (tournament != null)
-            {
-                _tournamentService.CreateEventGame(model, tournament);
-            }
+            _tournamentService.CreateEventGame(model, tournament);
 
             return NoContent();
         }
@@ -317,10 +350,7 @@ namespace IISHF.Core.Controllers.ApiControllers
                 return BadRequest("File not valid");
             }
 
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
             if (tournament == null)
             {
@@ -345,10 +375,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         [HttpPut("VideoFeed")]
         public IActionResult PutVideoFeeed([FromBody] VideoFeeds model)
         {
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                string.Format(model.EventYear.ToString()));
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
             if (tournament == null)
             {
@@ -358,6 +385,102 @@ namespace IISHF.Core.Controllers.ApiControllers
             _mediaService.SetVideoFeed(model, tournament);
 
             return NoContent();
+        }
+
+        [HttpPut("VideoFeed/SetDelay")]
+        public IActionResult PutVideoFeedDelay([FromBody] LiveFeedDelay model)
+        {
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
+
+            if (tournament == null)
+            {
+                return NotFound();
+            }
+
+            var capturedModel = model;
+            var capturedTournamentId = tournament.Id;
+
+            _backgroundQueue.QueueBackgroundWorkItem(async (sp, ct) =>
+            {
+                var contextFactory = sp.GetRequiredService<Umbraco.Cms.Core.Web.IUmbracoContextFactory>();
+                var hubContext = sp.GetRequiredService<IHubContext<DataHub>>();
+
+                using (contextFactory.EnsureUmbracoContext())
+                {
+                    var contentService = sp.GetRequiredService<IContentService>();
+                    var now = DateTime.UtcNow;
+                    var feeds = contentService.GetPagedChildren(capturedTournamentId, 0, int.MaxValue, out _)
+                        .Where(c => c.ContentType.Alias == "liveFeeds")
+                        .OrderBy(c => c.GetValue<DateTime>("liveFeedDateTime"))
+                        .ToList();
+
+                    var currentFeed = feeds.LastOrDefault(c => c.GetValue<DateTime>("liveFeedDateTime") <= now);
+                    var feedsToUpdate = feeds.Where(c => c.GetValue<DateTime>("liveFeedDateTime") > now).ToList();
+                    if (currentFeed != null) feedsToUpdate.Insert(0, currentFeed);
+
+                    foreach (var feed in feedsToUpdate)
+                    {
+                        var existing = feed.GetValue<DateTime>("liveFeedDateTime");
+                        feed.SetValue("liveFeedDateTime", existing.AddMinutes(capturedModel.DelayMinutes));
+                        contentService.SaveAndPublish(feed);
+                    }
+                }
+
+                await hubContext.Clients.All.SendAsync("UpdateLiveFeeds", capturedModel.EventYear, capturedModel.TitleEvent, ct);
+            });
+
+            return Accepted();
+        }
+
+        [HttpPut("VideoFeed/UpdateUrl")]
+        public IActionResult PutVideoFeedUpdateUrl([FromBody] VideoFeedUpdate model)
+        {
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
+
+            if (tournament == null)
+            {
+                return NotFound();
+            }
+
+            // Validate feed exists by Id before accepting
+            var feedExists = tournament.Children()
+                .Any(c => c.ContentType.Alias == "liveFeeds" && c.Id == model.FeedId);
+
+            if (!feedExists)
+            {
+                return NotFound($"No live feed with Id '{model.FeedId}' was found for this event.");
+            }
+
+            var capturedModel = model;
+
+            _backgroundQueue.QueueBackgroundWorkItem(async (sp, ct) =>
+            {
+                var contextFactory = sp.GetRequiredService<Umbraco.Cms.Core.Web.IUmbracoContextFactory>();
+                var hubContext = sp.GetRequiredService<IHubContext<DataHub>>();
+
+                using (contextFactory.EnsureUmbracoContext())
+                {
+                    var contentService = sp.GetRequiredService<IContentService>();
+                    var content = contentService.GetById(capturedModel.FeedId);
+                    if (content != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(capturedModel.FeedName))
+                            content.Name = capturedModel.FeedName;
+
+                        var linkObject = new { name = capturedModel.FeedName, url = capturedModel.FeedUri, target = "_blank" };
+                        content.SetValue("liveFeedUrl", System.Text.Json.JsonSerializer.Serialize(new[] { linkObject }));
+
+                        if (capturedModel.LiveFeedDateTime.HasValue)
+                            content.SetValue("liveFeedDateTime", capturedModel.LiveFeedDateTime.Value);
+
+                        contentService.SaveAndPublish(content);
+                    }
+                }
+
+                await hubContext.Clients.All.SendAsync("UpdateLiveFeeds", capturedModel.EventYear, capturedModel.TitleEvent, ct);
+            });
+
+            return Accepted();
         }
 
         [HttpPost("SanctionedEvent")]
@@ -644,10 +767,7 @@ namespace IISHF.Core.Controllers.ApiControllers
 
             var model = JsonSerializer.Deserialize<TeamInformationSubmission>(formCollection["json"].ToString(), _options);
 
-            var tournament = _tournamentService.GetTournament(
-                model.IsChampionships,
-                model.TitleEvent,
-                model.EventYear.ToString());
+            var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
             if (tournament == null)
             {
@@ -769,10 +889,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         public async Task<IActionResult> DeleteFromRoster(string titleEvent, bool isChampionship, int eventYear, string teamName, int rosterId)
         {
             // Check we have the tournament
-            var tournament = _tournamentService.GetTournament(
-                isChampionship,
-                titleEvent,
-                eventYear.ToString());
+            var tournament = _tournamentService.FindTournament(eventYear, titleEvent);
 
             if (tournament == null)
             {
@@ -843,13 +960,8 @@ namespace IISHF.Core.Controllers.ApiControllers
         [Route("team-submission/team/title-event/{titleEvent}/championship/{isChampionship}/year/{eventYear}/team/{teamName}/sponsor/{sponsorId}/media/{mediaId}")]
         public async Task<IActionResult> DeleteSponsorImage(string titleEvent, bool isChampionship, int eventYear, string teamName, int sponsorId, int mediaId)
         {
-
-            // ToDo : Refactor tournament and team out and refine the url
             // Check we have the tournament
-            var tournament = _tournamentService.GetTournament(
-                isChampionship,
-                titleEvent,
-                eventYear.ToString());
+            var tournament = _tournamentService.FindTournament(eventYear, titleEvent);
 
             if (tournament == null)
             {

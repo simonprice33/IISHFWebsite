@@ -8,6 +8,10 @@ namespace IISHF.Core.Interfaces
     {
         void SetVideoFeed(VideoFeeds model, IPublishedContent tournament);
 
+        void ApplyLiveFeedDelay(IPublishedContent tournament, int delayMinutes);
+
+        bool UpdateLiveFeedUrl(int feedId, string feedName, Uri feedUri, DateTime? liveFeedDateTime);
+
         IMedia? GetMediaTemplate(string templateName);
 
         string GetTemplateUrl(IMedia template);
