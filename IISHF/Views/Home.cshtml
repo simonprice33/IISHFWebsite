@@ -162,7 +162,7 @@
                         <h3>@liveFeed.FirstOrDefault().Name</h3>
                         <h5>Feed Time CET: @feedFromTime</h5>
 
-                        if (link.Url.ToLower().Contains("youtube"))
+                        if (link.Url.ToLower().Contains("youtube") || link.Url.ToLower().Contains("youtu.be"))
                         {
                             var src = $"https://www.youtube.com/embed/{@link.Url.Split('/').Last()}";
                             <div class="row mb-5">
@@ -217,7 +217,7 @@
                                 <h3>@feed.Name</h3>
                                 <h5>Feed Time CET: @feedFromTime</h5>
                                 @{
-                                    if (link.Url.ToLower().Contains("youtube"))
+                                    if (link.Url.ToLower().Contains("youtube") || link.Url.ToLower().Contains("youtu.be"))
                                     {
                                         var src = $"https://www.youtube.com/embed/{link.Url.Split('/').Last()}";
                                         <iframe width="100%" height="315" src="@src" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>

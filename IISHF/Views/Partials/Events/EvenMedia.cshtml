@@ -42,7 +42,7 @@
                     var link = feed.Value<Umbraco.Cms.Core.Models.Link>("liveFeedUrl");
                     var b = true;
                     <h3>@feed.Name</h3>
-                    if (link.Url.ToLower().Contains("youtube"))
+                    if (link.Url.ToLower().Contains("youtube") || link.Url.ToLower().Contains("youtu.be"))
                     {
                         var src = $"https://www.youtube.com/embed/{@link.Url.Split('/').Last()}";
                         <div class="row mb-5">
