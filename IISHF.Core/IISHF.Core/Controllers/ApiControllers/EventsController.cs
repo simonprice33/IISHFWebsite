@@ -134,6 +134,12 @@ namespace IISHF.Core.Controllers.ApiControllers
 
             await _tournamentService.SetTeamsInGroup(model, tournament);
 
+            if (_useCustomTables)
+            {
+                foreach (var teamGroup in model.TeamGroups)
+                    await _eventDataService.UpdateTeamGroupAsync(tournament.Key, tournament.Name, teamGroup.TeamName, teamGroup.Group);
+            }
+
             return Ok();
         }
 
@@ -326,7 +332,7 @@ namespace IISHF.Core.Controllers.ApiControllers
 
         [HttpPost("ScheduleGame")]
         //[ApiKeyAuthorize]
-        public IActionResult PostScheduleGame([FromBody] CreateScheduleGames model)
+        public async Task<IActionResult> PostScheduleGame([FromBody] CreateScheduleGames model)
         {
             var tournament = _tournamentService.FindTournament(model.EventYear, model.TitleEvent);
 
@@ -336,6 +342,9 @@ namespace IISHF.Core.Controllers.ApiControllers
             }
 
             _tournamentService.CreateEventGame(model, tournament);
+
+            if (_useCustomTables)
+                await _eventDataService.UpsertScheduleGameAsync(tournament.Key, tournament.Name, model);
 
             return NoContent();
         }
