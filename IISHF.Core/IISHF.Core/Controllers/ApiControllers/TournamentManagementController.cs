@@ -38,6 +38,7 @@ namespace IISHF.Core.Controllers.ApiControllers
         private readonly IContentTypeBaseServiceProvider _contentTypeBaseServiceProvider;
         private readonly ITournamentService _tournamentService;
         private readonly SqlTournamentDataService _tournamentData;
+        private readonly IEventDataService _eventDataService;
 
         public TournamentManagementController(
             IPublishedContentQuery contentQuery,
@@ -48,7 +49,8 @@ namespace IISHF.Core.Controllers.ApiControllers
             IShortStringHelper shortStringHelper,
             IContentTypeBaseServiceProvider contentTypeBaseServiceProvider,
             ITournamentService tournamentService,
-            SqlTournamentDataService tournamentData)
+            SqlTournamentDataService tournamentData,
+            IEventDataService eventDataService)
         {
             _contentQuery = contentQuery;
             _contentService = contentService;
@@ -59,6 +61,7 @@ namespace IISHF.Core.Controllers.ApiControllers
             _contentTypeBaseServiceProvider = contentTypeBaseServiceProvider;
             _tournamentService = tournamentService;
             _tournamentData = tournamentData;
+            _eventDataService = eventDataService;
         }
 
         // -----------------------------
@@ -78,7 +81,7 @@ namespace IISHF.Core.Controllers.ApiControllers
             // If they differ, adjust here.
             const string tournamentsRootAlias = "tournaments";
             const string europeanCupsAlias = "europeanCups";
-            const string championshipsAlias = "championships";
+            const string championshipsAlias = "europeanChampionships";
             const string eventAlias = "event";
 
             var currentYear = DateTime.Now.Year.ToString();
@@ -102,7 +105,7 @@ namespace IISHF.Core.Controllers.ApiControllers
                 {
                     var category = container.ContentType.Alias.Equals(europeanCupsAlias, StringComparison.OrdinalIgnoreCase)
                         ? "European Cups"
-                        : "Championships";
+                        : "European Championships";
 
                     return container.Children().SelectMany(tournament =>
                     {
@@ -252,12 +255,80 @@ namespace IISHF.Core.Controllers.ApiControllers
                     nmaReportedName = GetTeamReportedName(t),
 
                     countryIso3 = GetTeamCountryIso3(t),
-                    nmaKey = GetTeamNmaKey(t)
+                    nmaKey = GetTeamNmaKey(t),
+                    @group = t.Value<string>("group") ?? ""
                 })
                 .OrderBy(t => t.name)
                 .ToList();
 
             return Ok(new { items = teams });
+        }
+
+        // -----------------------------
+        // GET /umbraco/api/tournamentmanagement/events/{eventYearNodeKey}/teams/{tournamentTeamKey}/roster
+        // Returns roster members (players + bench officials) for a specific team in an event.
+        // Validates event year node and team via Umbraco content tree, then reads from SQL.
+        // -----------------------------
+        [HttpGet("events/{eventYearNodeKey:guid}/teams/{tournamentTeamKey:guid}/roster")]
+        public async Task<IActionResult> GetTeamRoster([FromRoute] Guid eventYearNodeKey, [FromRoute] Guid tournamentTeamKey)
+        {
+            var yearNode = _contentQuery.Content(eventYearNodeKey);
+            if (yearNode == null) return NotFound("Event year node not found.");
+
+            var team = yearNode.Children()
+                .FirstOrDefault(x => x.ContentType.Alias.Equals("team", StringComparison.OrdinalIgnoreCase) && x.Key == tournamentTeamKey);
+
+            if (team == null) return NotFound("Tournament team not found under this event year.");
+
+            var rows = await _tournamentData.GetRosterMembersAsync(eventYearNodeKey, tournamentTeamKey);
+
+            var items = rows.Select(r => new
+            {
+                id = r.RosterRowId,
+                key = r.RosterMemberKey,
+                licenseNumber = r.LicenseNumber,
+                firstName = r.FirstName,
+                lastName = r.LastName,
+                dateOfBirth = r.DateOfBirth?.ToString("yyyy-MM-dd"),
+                gender = r.Gender,
+                nationality = r.Nationality,
+                countryIso3 = r.Iso3,
+                role = r.Role,
+                jerseyNumber = r.JerseyNumber,
+                isBenchOfficial = r.IsBenchOfficial,
+                isGuest = r.IsGuest,
+                nmaCheck = r.NmaCheck,
+                iishfCheck = r.IishfCheck
+            }).ToList();
+
+            return Ok(new { items });
+        }
+
+        // -----------------------------
+        // GET /umbraco/api/tournamentmanagement/events/{eventYearNodeKey}/schedule
+        // Returns the game schedule for an event from the SQL EventGames table.
+        // -----------------------------
+        [HttpGet("events/{eventYearNodeKey:guid}/schedule")]
+        public async Task<IActionResult> GetEventSchedule([FromRoute] Guid eventYearNodeKey)
+        {
+            var yearNode = _contentQuery.Content(eventYearNodeKey);
+            if (yearNode == null) return NotFound("Event year node not found.");
+
+            var games = await _eventDataService.GetGameResultsAsync(eventYearNodeKey);
+
+            var items = games.Select(g => new
+            {
+                gameNumber = g.GameNumber,
+                homeTeam = g.HomeTeam,
+                awayTeam = g.AwayTeam,
+                homeScore = g.HomeScore,
+                awayScore = g.AwayScore,
+                scheduledAt = g.ScheduledAt?.ToString("yyyy-MM-ddTHH:mm:ss"),
+                groupName = g.GroupName,
+                remarks = g.Remarks
+            }).OrderBy(g => g.gameNumber).ToList();
+
+            return Ok(new { items });
         }
 
         // -----------------------------
