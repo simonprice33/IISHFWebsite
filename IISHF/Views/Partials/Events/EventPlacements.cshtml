@@ -59,17 +59,40 @@
 
 <script>
     $(document).ready(function () {
+        // Keep retrying forever instead of giving up after the last fixed delay:
+        // ramps up to 30s between attempts and then holds there indefinitely.
+        var reconnectDelaysMs = [0, 2000, 5000, 10000, 30000];
+        var infiniteRetryPolicy = {
+            nextRetryDelayInMilliseconds: function (retryContext) {
+                var index = retryContext.previousRetryCount;
+                return index < reconnectDelaysMs.length
+                    ? reconnectDelaysMs[index]
+                    : reconnectDelaysMs[reconnectDelaysMs.length - 1];
+            }
+        };
+
         var connection = new signalR.HubConnectionBuilder()
             .withUrl("/dataHub") // Ensure this matches your SignalR hub endpoint
             .configureLogging(signalR.LogLevel.Information)
-            .withAutomaticReconnect([0, 2000, 10000, 30000, 60000, 120000, 300000, 600000, 1800000, 3600000, 7200000]) // Retry intervals up to 2 hours
+            .withAutomaticReconnect(infiniteRetryPolicy) // Never stops retrying while disconnected
             .build();
 
-        connection.start().then(function () {
-            console.log("SignalR connected");
-        }).catch(function (err) {
-            return console.error(err.toString());
-        });
+        // withAutomaticReconnect only covers a connection that drops *after* it
+        // successfully started. If the very first start() fails, or the client
+        // ever reaches the "Disconnected" state, keep trying to reconnect
+        // ourselves on the same capped back-off instead of giving up.
+        function startConnectionWithRetry(attempt) {
+            attempt = attempt || 0;
+            connection.start().then(function () {
+                console.log("SignalR connected");
+            }).catch(function (err) {
+                console.error("SignalR connection failed, will retry:", err.toString());
+                var delay = reconnectDelaysMs[Math.min(attempt, reconnectDelaysMs.length - 1)];
+                setTimeout(function () { startConnectionWithRetry(attempt + 1); }, delay);
+            });
+        }
+
+        startConnectionWithRetry();
 
         connection.onreconnecting(function (error) {
             console.assert(connection.state === signalR.HubConnectionState.Reconnecting);
@@ -83,7 +106,8 @@
 
         connection.onclose(function (error) {
             console.assert(connection.state === signalR.HubConnectionState.Disconnected);
-            console.log("Connection closed due to error. Try refreshing this page to restart the connection.", error);
+            console.log("Connection closed. Attempting to reconnect...", error);
+            startConnectionWithRetry();
         });
 
         connection.on("UpdateFinalPlacement", function (year, shortCode, group) {

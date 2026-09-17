@@ -165,19 +165,16 @@
         }
 
         function fetchEventData() {
-
-            GetGroupARankings();
-            GetGroupBRankings();
-            GetScheduleAndResults();
-            tournamentkeyGetPlayerStats()
-            GetPlacements()
+            // Each fetch is independent and swallows its own errors so that a single
+            // failed/undefined call can never throw and abort the rest of this
+            // document-ready handler (that bug previously prevented the SignalR
+            // connection below from ever being created).
+            try { GetGroupARankings(); } catch (e) { console.error("GetGroupARankings failed", e); }
+            try { GetGroupBRankings(); } catch (e) { console.error("GetGroupBRankings failed", e); }
+            try { GetScheduleAndResults(); } catch (e) { console.error("GetScheduleAndResults failed", e); }
+            try { GetPlayerStats(); } catch (e) { console.error("GetPlayerStats failed", e); }
+            try { GetPlacements(); } catch (e) { console.error("GetPlacements failed", e); }
         }
-
-        // Initial fetch
-        fetchEventData();
-
-        // Set interval to fetch data every 2 minutes
-        //setInterval(fetchEventData, 60000); // 120000 milliseconds = 2 minutes
 
         $('a[data-bs-toggle="pill"]').on('shown.bs.tab', function (e) {
             if ($(window).width() <= 768) { // Check if the screen width is 768px or less
@@ -189,17 +186,44 @@
             }
         });
 
+        // ── SignalR connection ──────────────────────────────────────────────────
+        // Built and started before the initial data fetch below so that a failure
+        // in fetchEventData() can never prevent live updates from being wired up.
+
+        // Keep retrying forever instead of giving up after the last fixed delay:
+        // ramps up to 30s between attempts and then holds there indefinitely.
+        var reconnectDelaysMs = [0, 2000, 5000, 10000, 30000];
+        var infiniteRetryPolicy = {
+            nextRetryDelayInMilliseconds: function (retryContext) {
+                var index = retryContext.previousRetryCount;
+                return index < reconnectDelaysMs.length
+                    ? reconnectDelaysMs[index]
+                    : reconnectDelaysMs[reconnectDelaysMs.length - 1];
+            }
+        };
+
         var connection = new signalR.HubConnectionBuilder()
             .withUrl("/dataHub") // Ensure this matches your SignalR hub endpoint
             .configureLogging(signalR.LogLevel.Information)
-            .withAutomaticReconnect([0, 2000, 10000, 30000, 60000, 120000, 300000, 600000, 1800000, 3600000, 7200000]) // Retry intervals up to 2 hours
+            .withAutomaticReconnect(infiniteRetryPolicy) // Never stops retrying while disconnected
             .build();
 
-        connection.start().then(function () {
-            console.log("SignalR connected");
-        }).catch(function (err) {
-            return console.error(err.toString());
-        });
+        // withAutomaticReconnect only covers a connection that drops *after* it
+        // successfully started. If the very first start() fails, or the client
+        // ever reaches the "Disconnected" state, keep trying to reconnect
+        // ourselves on the same capped back-off instead of giving up.
+        function startConnectionWithRetry(attempt) {
+            attempt = attempt || 0;
+            connection.start().then(function () {
+                console.log("SignalR connected");
+            }).catch(function (err) {
+                console.error("SignalR connection failed, will retry:", err.toString());
+                var delay = reconnectDelaysMs[Math.min(attempt, reconnectDelaysMs.length - 1)];
+                setTimeout(function () { startConnectionWithRetry(attempt + 1); }, delay);
+            });
+        }
+
+        startConnectionWithRetry();
 
         connection.onreconnecting(function (error) {
             console.assert(connection.state === signalR.HubConnectionState.Reconnecting);
@@ -213,7 +237,8 @@
 
         connection.onclose(function (error) {
             console.assert(connection.state === signalR.HubConnectionState.Disconnected);
-            console.log("Connection closed due to error. Try refreshing this page to restart the connection.", error);
+            console.log("Connection closed. Attempting to reconnect...", error);
+            startConnectionWithRetry();
         });
 
         connection.on("UpdateScores", function (gameNumber, homeScore, awayScore) {
@@ -226,6 +251,10 @@
         });
 
         connection.on("UpdateSelectedGamesWithTeams", function (year, shortCode) {
+            GetScheduleAndResults();
+        });
+
+        connection.on("UpdateGamesWithTeams", function (year, shortCode) {
             GetScheduleAndResults();
         });
 
@@ -244,5 +273,12 @@
             GetPlayerStats();
 
         });
+
+        // Initial fetch — runs after the SignalR connection/listeners are wired up
+        // so a fetch error here can never again stop live updates from working.
+        fetchEventData();
+
+        // Set interval to fetch data every 2 minutes
+        //setInterval(fetchEventData, 60000); // 120000 milliseconds = 2 minutes
     });
 </script>
