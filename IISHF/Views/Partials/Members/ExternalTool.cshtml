@@ -1,0 +1,6 @@
+@model string[]
+@* Model: title, description, button label, url. Opens the owning IISHF site in a new tab. *@
+<h2 class="mb-3">@Model[0]</h2>
+<p class="mb-4">@Model[1]</p>
+<a class="btn btn-primary" href="@Model[3]" target="_blank" rel="noopener">@Model[2] <span aria-hidden="true">&#8599;</span></a>
+<p class="small text-muted mt-3 mb-0">Opens in a new tab. You stay signed in with your IISHF account.</p>

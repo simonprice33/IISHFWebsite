@@ -1,10 +1,11 @@
-﻿@inherits UmbracoViewPage<IISHF.Core.Models.AccountViewModel>
+@inherits UmbracoViewPage<IISHF.Core.Models.AccountViewModel>
 @using Umbraco.Cms.Core.Security
 @using Umbraco.Cms.Core.Services
 @using Umbraco.Cms.Web.Common.Security
 @model IISHF.Core.Models.AccountViewModel
 @inject IMemberManager MemberManager
 @inject IMemberService MemberService
+@inject Microsoft.Extensions.Configuration.IConfiguration Config
 
 @{
     var user = await MemberManager.GetCurrentMemberAsync();
@@ -32,6 +33,10 @@
 
     // NEW: Final gate - Tournament Management tab is IISHF only + role flag
     var canManageTournaments = isIISHF && canManageEvents;
+
+    // Account, invitation and approval work lives in the owning system; each tab links there.
+    var securityUrl = (Config["Links:SecurityUrl"] ?? "https://security.iishf.com").TrimEnd('/');
+    var itcUrl = (Config["Links:ItcUrl"] ?? "https://itc.iishf.com").TrimEnd('/');
 }
 
 <div class="container custom-container mt-5">
@@ -142,6 +147,10 @@
                      role="tabpanel"
                      aria-labelledby="v-pills-details-tab">
                     @await Html.PartialAsync("UserInformation.cshtml", Model)
+                    <hr class="my-4" />
+                    <h3 class="h5">Password and sign-in</h3>
+                    <p>Change your password, or reset it if you have forgotten it, in IISHF Security.</p>
+                    <a class="btn btn-outline-primary" href="@(securityUrl)/account" target="_blank" rel="noopener">Change password <span aria-hidden="true">&#8599;</span></a>
 
                 </div>
                 
@@ -151,7 +160,7 @@
                          id="v-pills-users"
                          role="tabpanel"
                          aria-labelledby="v-pills-users-tab">
-                        @await Html.PartialAsync("UserManagement.cshtml", null)
+                        @await Html.PartialAsync("ExternalTool.cshtml", new[] { "User management", "Add people, change roles, disable accounts and send password links in IISHF Security.", "Open user management", securityUrl + "/admin/users" })
                     </div>
                 }
 
@@ -161,7 +170,7 @@
                          id="v-pills-invite"
                          role="tabpanel"
                          aria-labelledby="v-pills-invite-tab">
-                        @await Html.PartialAsync("UserInvitation.cshtml", null)
+                        @await Html.PartialAsync("ExternalTool.cshtml", new[] { "Invite users", "Invitations are sent from IISHF Security. The person gets an email to choose their password.", "Invite people", securityUrl + "/admin/users" })
                     </div>
                 }
 
@@ -171,7 +180,7 @@
                          id="v-pills-invitations"
                          role="tabpanel"
                          aria-labelledby="v-pills-invitations-tab">
-                        @await Html.PartialAsync("Invitations.cshtml", Model.Invitations)
+                        @await Html.PartialAsync("ExternalTool.cshtml", new[] { "Team invitations", "Manage team invitations in the ITC and Team Information system.", "Open ITC invitations", itcUrl + "/my-teams" })
                     </div>
                 }
 
@@ -181,7 +190,7 @@
                          id="v-pills-approvals"
                          role="tabpanel"
                          aria-labelledby="v-pills-approvals-tab">
-                        @await Html.PartialAsync("Approvals.cshtml", Model.Approvals)
+                        @await Html.PartialAsync("ExternalTool.cshtml", new[] { "ITC approvals", "Review and approve ITCs in the ITC and Team Information system.", "Open ITC approvals", itcUrl + (isIsshfApprover ? "/itc" : "/ngb-approvals") })
                     </div>
                 }
                 
@@ -214,7 +223,7 @@
 <script>
     $(document).ready(function () {
 
-        // Map URL-friendly hash → tab trigger element ID
+        // Map URL-friendly hash ? tab trigger element ID
         var hashToTab = {
             '#my-details':            '#v-pills-details-tab',
             '#invite-users':          '#v-pills-invite-tab',
@@ -224,7 +233,7 @@
             '#approvals':             '#v-pills-approvals-tab'
         };
 
-        // Map tab pane ID → URL-friendly hash
+        // Map tab pane ID ? URL-friendly hash
         var tabToHash = {
             '#v-pills-details':    '#my-details',
             '#v-pills-invite':     '#invite-users',
