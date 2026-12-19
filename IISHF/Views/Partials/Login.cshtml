@@ -46,8 +46,13 @@ else
 {
 
 
+    var loginProviders = await memberExternalLoginProviders.GetMemberProvidersAsync();
+    var externalSignInError = ViewData.GetExternalSignInProviderErrors();
+
     <div class="login-form">
 
+        @if (!loginProviders.Any())
+        {
         @using (Html.BeginUmbracoForm<UserController>(
        "HandleLogin", new { RedirectUrl = loginModel.RedirectUrl }))
         {
@@ -98,17 +103,15 @@ else
 
 
         }
-        @{
-            var loginProviders = await memberExternalLoginProviders.GetMemberProvidersAsync();
-            var externalSignInError = ViewData.GetExternalSignInProviderErrors();
-
-            if (loginProviders.Any())
+        }
+        else
+        {
             {
-                <div class="container mt-4 mb-5">
+                <div class="container mt-5 mb-5">
                     <div class="row">
                         <div class="col-12 col-md-6">
-                            <hr />
-                            <h5 class="mb-3">Or sign in with your IISHF account</h5>
+                            <h4 class="mb-2">Sign in with your IISHF account</h4>
+                            <p class="mb-4">One sign-in for the website, event applications, tournaments and forms.</p>
                             @if (externalSignInError?.AuthenticationType is null && externalSignInError?.Errors.Any() == true)
                             {
                                 <div class="alert alert-danger" role="alert">@Html.DisplayFor(x => externalSignInError.Errors)</div>
@@ -118,8 +121,8 @@ else
                             {
                                 using (Html.BeginUmbracoForm<UmbExternalLoginController>(nameof(UmbExternalLoginController.ExternalLogin)))
                                 {
-                                    <button type="submit" class="btn btn-primary w-100" name="provider" value="@login.ExternalLoginProvider.AuthenticationType">
-                                        Sign in with @login.AuthenticationScheme.DisplayName
+                                    <button type="submit" class="btn btn-primary btn-lg w-100" name="provider" value="@login.ExternalLoginProvider.AuthenticationType">
+                                        Sign in
                                     </button>
 
                                     if (externalSignInError?.AuthenticationType == login.ExternalLoginProvider.AuthenticationType)
