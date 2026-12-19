@@ -104,30 +104,33 @@ else
 
             if (loginProviders.Any())
             {
-                <hr />
-                <h4>Or using external providers</h4>
-                if (externalSignInError?.AuthenticationType is null && externalSignInError?.Errors.Any() == true)
-                {
-                    @Html.DisplayFor(x => externalSignInError.Errors)
-                    ;
-                }
+                <div class="container mt-4 mb-5">
+                    <div class="row">
+                        <div class="col-12 col-md-6">
+                            <hr />
+                            <h5 class="mb-3">Or sign in with your IISHF account</h5>
+                            @if (externalSignInError?.AuthenticationType is null && externalSignInError?.Errors.Any() == true)
+                            {
+                                <div class="alert alert-danger" role="alert">@Html.DisplayFor(x => externalSignInError.Errors)</div>
+                            }
 
-                @foreach (var login in await memberExternalLoginProviders.GetMemberProvidersAsync())
-                {
+                            @foreach (var login in loginProviders)
+                            {
+                                using (Html.BeginUmbracoForm<UmbExternalLoginController>(nameof(UmbExternalLoginController.ExternalLogin)))
+                                {
+                                    <button type="submit" class="btn btn-primary w-100" name="provider" value="@login.ExternalLoginProvider.AuthenticationType">
+                                        Sign in with @login.AuthenticationScheme.DisplayName
+                                    </button>
 
-                    @using (Html.BeginUmbracoForm<UmbExternalLoginController>(nameof(UmbExternalLoginController.ExternalLogin)))
-                    {
-                        <button type="submit" name="provider" value="@login.ExternalLoginProvider.AuthenticationType">
-                            Sign in with @login.AuthenticationScheme.DisplayName
-                        </button>
-
-                        if (externalSignInError?.AuthenticationType == login.ExternalLoginProvider.AuthenticationType)
-                        {
-                            @Html.DisplayFor(x => externalSignInError.Errors)
-                            ;
-                        }
-                    }
-                }
+                                    if (externalSignInError?.AuthenticationType == login.ExternalLoginProvider.AuthenticationType)
+                                    {
+                                        <div class="alert alert-danger mt-2" role="alert">@Html.DisplayFor(x => externalSignInError.Errors)</div>
+                                    }
+                                }
+                            }
+                        </div>
+                    </div>
+                </div>
             }
         }
     </div>
